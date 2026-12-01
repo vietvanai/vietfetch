@@ -28,7 +28,14 @@ def expand_urls(text):
 def preview_batch(text,folder,reserved=()):
     root=Path(folder).expanduser().resolve()
     if not root.is_dir(): raise DownloadError('Choose an existing destination folder.')
-    used={str(Path(p)).casefold() for p in reserved}
+    # Resolve folder aliases like Engine.add while keeping the filename intact.
+    used = set()
+    folders = {}
+    for target in map(Path, reserved):
+        parent = target.parent
+        if parent not in folders:
+            folders[parent] = parent.expanduser().resolve()
+        used.add(str(folders[parent] / target.name).casefold())
     result=[]
     for url in expand_urls(text):
         name=suggested_name(url); p=root/name; i=1

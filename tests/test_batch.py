@@ -17,3 +17,16 @@ class TestBatch(unittest.TestCase):
             folder=Path(d); (folder/'a.zip').write_bytes(b'existing')
             jobs=preview_batch('https://example.org/a.zip\nhttps://example.net/a.zip',folder,[folder/'a (2).zip'])
             self.assertEqual([p.name for _,p in jobs],['a (3).zip','a (4).zip']); self.assertEqual((folder/'a.zip').read_bytes(),b'existing')
+
+    def test_reserved_destination_through_folder_alias(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root/'actual'
+            folder.mkdir()
+            alias = root/'alias'
+            try:
+                alias.symlink_to(folder, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest('Directory symlinks unavailable')
+            jobs = preview_batch('https://example.org/a.zip', folder, [alias/'a.zip'])
+            self.assertEqual(jobs[0][1], folder.resolve()/'a (2).zip')
