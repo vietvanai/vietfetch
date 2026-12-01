@@ -1,0 +1,147 @@
+# VietFetch 0.8.0 — pre-alpha desktop reference build
+
+VietFetch (trước đây là FlowDown) là ứng dụng quản lý tải xuống local-first lấy nghiệp vụ Nexonic Download Manager làm tham chiếu. Đây là mã nguồn chạy thật, không phải bản cài đặt chính thức. Không có tài khoản, dịch vụ backend hoặc telemetry riêng. Chỉ sử dụng để tải tài nguyên được phép truy cập và lưu.
+
+## Chạy thử trên Windows/macOS
+
+Yêu cầu Python 3.10 trở lên có Tkinter (khuyến nghị Python 3.12). Cài Python từ nguồn chính thức nếu chưa có. Không cần cài thư viện Python bổ sung để chạy engine/app. Kiểm tra Tkinter bằng `python -m tkinter` hoặc `python3 -m tkinter`.
+
+**Windows**: giải nén toàn bộ ZIP, mở thư mục `VietFetch_v0.8`, chạy `run_windows.cmd` hoặc trong PowerShell chạy:
+
+```powershell
+py -3 -m vietfetch
+```
+
+**macOS**: mở Terminal tại thư mục đã giải nén và chạy:
+
+```bash
+python3 -m vietfetch
+```
+
+Có thể chạy `run_macos.command` nếu file có quyền thực thi. Không cần tắt Gatekeeper hay thay đổi thiết lập bảo mật hệ thống. Bộ mã nguồn chưa được chạy trực tiếp trên Windows/macOS trong lần nghiệm thu này.
+
+Có thể đặt thư mục dữ liệu riêng khi thử nghiệm:
+
+```bash
+python3 -m vietfetch --data-dir ./test-library --lang en --theme dark
+```
+
+## Tải file thật
+
+1. Nhấn **Thêm URL**, nhập URL HTTP(S) trực tiếp và chọn file đích chưa tồn tại.
+2. Nếu có SHA-256 chính thức của nguồn cung cấp, nhập vào ô checksum. Mặc định 4 kết nối; có thể điều chỉnh 1–16. Số kết nối thực tế phụ thuộc máy chủ. Chọn giới hạn tốc độ KiB/s nếu cần.
+3. Nhấn **Thêm và tải**. Ứng dụng tự xếp hàng, tối đa 3 tác vụ và 1 tác vụ cùng hostname. Nếu máy chủ không có HTTP Range và strong ETag đáng tin cậy, chuyển sang tải một luồng.
+4. Pause/Resume giữ phần phân đoạn đã checkpoint; khi đóng ứng dụng, URL phải nhập lại. Nếu không hỗ trợ Range đáng tin cậy, resume sẽ tải lại từ byte đầu sau cảnh báo. File hoàn tất chỉ xuất hiện khi engine xác minh điều kiện và tạo đích an toàn.
+5. Tải hàng loạt: mỗi dòng một URL, hoặc ví dụ `https://example.org/file[01-10].zip`. Xem trước danh sách và tên file rồi mới xác nhận (tối đa 100 URL).
+
+**Xóa bản ghi** xóa metadata và phần tải dở của VietFetch, sau khi xác nhận. Không xóa file đã hoàn tất. Không có chức năng chạy tự động file tải xuống. Để tránh ghép nhầm nội dung, khi URL hiệu lực thay đổi, bản này chỉ cho phép giữ phân đoạn nếu đã cung cấp SHA-256 tin cậy từ đầu, đồng thời các validator khác vẫn khớp.
+
+## Hẹn giờ tải (mới trong 0.3)
+
+1. Thêm URL với **Chỉ thêm** để không tải ngay. Chọn lượt tải và nhấn **Hẹn giờ**.
+2. Nhập thời gian bắt đầu và thời gian dừng tùy chọn. Dùng định dạng `YYYY-MM-DD HH:MM+07:00` (Việt Nam), hoặc giữ offset hệ thống được điền sẵn. Mốc dừng phải sau mốc bắt đầu. Thời gian được lưu theo epoch và hiển thị theo múi giờ hệ thống.
+3. Nhấn **Lưu lịch**. Mục **Đã hẹn giờ** hiển thị các lượt chưa đến giờ; cửa sổ chi tiết hiển thị khung giờ. Khi đến giờ, lượt tải đi qua các giới hạn hàng đợi hiện có. Nếu hết giờ khi còn chờ, không khởi chạy lượt đó.
+4. Khi đến mốc dừng trong lúc tải, engine tạm dừng hợp tác, giữ phần checkpoint đã xác minh. Mạng bị treo có thể làm thời điểm dừng trễ (timeout socket 15 giây, không phải hard deadline). Nếu đã bắt đầu xác minh cuối, cho phép xác minh hoàn tất. Với server không hỗ trợ range tin cậy, lần tải tiếp theo vẫn phải bắt đầu từ đầu.
+5. Có thể **Hủy lịch** trong hộp thoại (kể cả lịch cũ sau khởi động lại), hoặc **Tiếp tục / Thử lại** để bỏ lịch và tải ngay. Không có tự động shutdown/sleep/wake máy.
+6. VietFetch phải đang chạy. Sau khi đóng app, lịch chưa chạy được giữ trong SQLite nhưng chuyển sang **Cần nhập URL**; nhập URL và xác nhận khung giờ mới để kích hoạt. Không lưu URL có token vào DB. Không tự chạy các lịch bị lỡ. Lịch của lượt đang tải khi app được đóng có thể được xóa khi lượt chuyển sang tạm dừng; checkpoint được giữ.
+
+## Smart Download (v0.5)
+
+- **Cài đặt tải / Download settings:** đặt tổng tốc độ KiB/s (0 = không giới hạn) và số lần tự thử lại (0–5, mặc định 2). Các thiết lập lưu vào SQLite. Giới hạn chung dùng một token bucket cho dữ liệu đọc từ socket trước khi ghi xuống file; đây không phải hard cap lưu lượng trên dây (TCP, HTTP headers, buffering và probe không được giới hạn tuyệt đối). Giới hạn theo file vẫn áp dụng. Thay đổi giới hạn chung có hiệu lực với lượt đang chạy; tắt retry hủy các lần thử tự động đang chờ vượt budget mới.
+- Retry áp dụng cho lỗi kết nối/đọc tạm thời, response thiếu dữ liệu, HTTP 408/429/500/502/503/504; không áp dụng cho lỗi chứng chỉ TLS, link cần gia hạn, checksum, range/ETag không hợp lệ, file trùng, lỗi đĩa. Mỗi lần retry probe lại và kiểm tra checkpoint; giảm số worker phân đoạn theo số lần thử. Backoff 1, 2, 4, 8, 16 giây, kéo dài theo Retry-After nếu có. Không tự retry khi yêu cầu chờ quá 300 giây. Host cooldown trong phiên áp dụng cho hostname nguồn (không phải IP/CDN sau redirect), kể cả manual resume trong cùng phiên. Cooldown không lưu qua khởi động lại; URL vẫn phải nhập lại. Không tự chạy ngoài lịch tải.
+- **Nhóm / Ưu tiên:** chọn một lượt tải, đặt nhóm tùy ý (tối đa 40 ký tự) và ưu tiên thấp/bình thường/cao. Dùng bộ lọc nhóm trên danh sách; hàng đợi chọn ưu tiên cao trước, cùng ưu tiên theo thứ tự tạo. Không gián đoạn lượt đang tải; không có lịch lặp hoặc hạn mức riêng từng nhóm.
+- Retry của tài nguyên không hỗ trợ range bắt đầu lại từ byte đầu. Không tự ghép dữ liệu khác phiên bản. Nếu không có SHA-256 tin cậy thì kiểm tra digest không xác thực nguồn.
+
+## Browser Integration (v0.6)
+
+Chỉ tiếp nhận link do người dùng chủ động gửi và xác nhận. Xem hướng dẫn đầy đủ cho Chrome, Edge, Brave, Firefox và cách gỡ đăng ký tại [docs/BROWSER_SETUP.md](docs/BROWSER_SETUP.md).
+
+- Chạy VietFetch với thư mục dữ liệu mặc định khi thử native host. Mở **Trình duyệt → Bật tiếp nhận**. Mặc định tắt mỗi phiên; đóng ứng dụng sẽ hủy session và các link chưa xác nhận. Không tự mở ứng dụng từ tiện ích.
+- Tiện ích Chromium (Manifest V3) trong `browser/chromium/`, Firefox (Manifest V2 preview) trong `browser/firefox/`. Quyền duy nhất: `nativeMessaging`, `contextMenus`. Không có quyền cookies, tabs, downloads, truy cập nội dung website hoặc lưu trữ lịch sử URL. Không truyền header đăng nhập. Chỉ dùng link HTTP(S) trực tiếp mà bạn có quyền tải. Link yêu cầu cookie/OAuth không được hỗ trợ.
+- Native host sử dụng stdio có frame JSON; app sử dụng Unix domain socket hoặc Windows named pipe. Không mở HTTP server. Mỗi phiên có token ngẫu nhiên, hàng chờ tối đa 8 link, không đưa URL vào DB cho đến khi xác nhận (engine chỉ lưu origin/hash, không lưu URL đầy đủ). Chọn nơi lưu và xác nhận trong app trước khi có HTTP request. Đây là biện pháp kiểm soát ở biên tài khoản OS, không phải sandbox chống chương trình độc hại đang chạy dưới chính tài khoản của bạn.
+- **Nghiệm thu hiện tại:** 87/87 bài kiểm thử chạy tách nhóm trên Linux (gồm native host subprocess thực, IPC, UI và HTTP fixture). Kiểm thử end-to-end bằng Chromium chưa vượt qua bước mở trình duyệt trong môi trường ảo; chưa xác nhận Chrome/Edge/Brave/Firefox thực tế, Windows named pipe/Registry hay macOS native. Chưa phát hành extension store hoặc binary ký số.
+
+## Smart Library (v0.7)
+
+- Dùng bộ lọc **Mọi loại file** để xem tài liệu, hình ảnh, video, âm thanh, file nén, ứng dụng hoặc loại khác; phân loại theo đuôi tên file đích (không kiểm tra MIME/nội dung, không di chuyển file). Có thể kết hợp tìm kiếm, trạng thái và nhóm. Sau khi thêm file mới, các bộ lọc được đặt lại để thấy lượt tải vừa thêm.
+- Chọn nhóm cụ thể (kể cả Chưa phân nhóm) rồi nhấn **Thao tác nhóm**. Hộp thoại hiển thị số file và phạm vi toàn bộ nhóm, kể cả file bị ẩn bởi bộ lọc. Xác nhận riêng trước mỗi lệnh. Dừng nhóm tạm dừng queued/scheduled/retry/active và hủy các lịch một lần tương ứng; không ngắt xác minh cuối. Tiếp tục nhóm chỉ khởi chạy các file paused có URL trong phiên, không có lịch riêng và không cần tải lại dữ liệu single-mode; các lỗi, file cần URL và file cần xem lại được đếm riêng. Lệnh là thao tác trên ảnh chụp nhóm hiện tại, không khóa nhóm lâu dài. Các file mới thêm sau đó không tự chịu lệnh cũ. Lịch lặp theo nhóm chưa có.
+- Bảo vệ IPC Unix: deadline 1 giây cho toàn khung nhận tại app, 2 giây cho toàn khung phản hồi tại host; từ chối kích thước không hợp lệ. Windows named pipe vẫn dùng cơ chế poll/recv cũ và cần nghiệm thu native. Không cam kết chống mọi tấn công từ tiến trình cùng tài khoản hoặc giới hạn thời gian kết nối/ghi pipe toàn diện.
+- Cải thiện bố cục cửa sổ tối thiểu 1000×650, giữ panel chi tiết, điều hướng và nút ngôn ngữ; bảng có thanh cuộn ngang khi thiếu chiều rộng.
+
+## Release Hardening (v0.8)
+
+- Trước khi xuất file đích, engine lưu SHA-256 và số byte của file ghép đã xác minh vào SQLite. Nếu tiến trình bị dừng ngay sau thao tác tạo hard link nhưng trước khi cập nhật `completed`, khi mở lại, engine chỉ khôi phục trạng thái hoàn tất khi file đích và `final.tmp` là cùng file thường (không phải symlink), dung lượng và SHA-256 khớp nhật ký. Không tự tạo/ghi đè file đích lúc khởi động. Nếu danh tính không chắc chắn, dữ liệu được giữ và cần xử lý thủ công. Việc băm lại file lớn có thể làm khởi động chậm.
+- Kiểm tra dung lượng trước khi tải file biết kích thước và trước khi ghép file (kể cả không biết kích thước ban đầu); phân biệt lỗi thiếu dung lượng/quota và lỗi quyền ghi. Không tự thử lại lỗi ổ đĩa. Một lỗi ở đĩa chứa chính SQLite có thể ngăn cập nhật trạng thái; chưa kiểm định toàn diện tình huống đó. File tải đơn không có resume đáng tin cậy vẫn phải tải lại từ đầu.
+- File staging cũ được gỡ liên kết rồi tạo độc quyền, tránh truncate inode của file khác còn có hard link. Không ghi đè file hoàn tất. Filesystem không hỗ trợ hard link vẫn không được hỗ trợ cho xuất file.
+- Mã nguồn đã chạy 108/108 bài kiểm thử trên Linux; thêm kiểm tra nâng cấp trực tiếp từ v0.7 và smoke test khởi chạy UI độc lập. Tải thật fixture 128 MiB qua HTTP cục bộ, thử dừng tiến trình trước/sau xuất file, mô phỏng hết dung lượng bằng fault injection. Chưa thử ổ đĩa vật lý đầy hay file nhiều GiB/TiB.
+
+## Nâng cấp v0.7 lên v0.8
+
+Thoát ứng dụng trước khi sao lưu SQLite, file WAL/SHM nếu có và thư mục tải dở. Chạy v0.8 với đúng data-dir cũ. Migration chỉ thêm hai cột nullable `publish_hash`, `publish_size`; không đổi ID, đường dẫn đích hay định dạng checkpoint. Không chạy song song hoặc hạ phiên bản trên thư viện đã nâng cấp khi chưa khôi phục bản sao lưu. Handoff cần đăng ký lại nếu đã chuyển vị trí source/host (gỡ đăng ký bản cũ trước). Các file chưa hoàn tất vẫn cần xác nhận lại URL, trừ trường hợp file đã được xuất và nhật ký mới chứng minh an toàn. File đã kẹt từ phiên bản cũ trước khi có nhật ký không được tự nhận hoàn tất.
+
+## Nâng cấp v0.6 lên v0.7
+
+Thoát ứng dụng an toàn và sao lưu thư viện/checkpoint trước khi nâng cấp. Không đổi schema SQLite, ID, đường dẫn dữ liệu hoặc checkpoint. Dùng đúng data-dir cũ, không chạy đồng thời hai phiên bản. URL chưa hoàn tất vẫn cần nhập lại sau restart. Nếu đã đăng ký native host bằng mã nguồn v0.6, thực hiện gỡ đăng ký cũ và đăng ký lại v0.7 theo docs/BROWSER_SETUP.md; không ghi đè cấu hình xung đột. 98 kiểm thử pass theo từng bộ trên Linux, chưa có kiểm thử chuyển đổi trực tiếp trên Windows/macOS.
+
+## Nâng cấp v0.5 lên v0.6
+
+Đóng v0.5 an toàn và sao lưu thư viện/checkpoint như trước. v0.6 không thay đổi schema tải xuống, ID, thư mục dữ liệu `FlowDown` hay checkpoint. Chạy với đúng data-dir trước đây. Khi dùng tích hợp trình duyệt, host mặc định tìm thư viện mặc định của OS; phiên dùng `--data-dir` khác sẽ không nhận link từ host mặc định. URL vẫn cần nhập lại sau khi restart; không dùng song song hai phiên bản. Mã nguồn v0.6 chưa được kiểm tra chuyển đổi trực tiếp trên Windows/macOS.
+
+## Nâng cấp v0.4 lên v0.5
+
+Thoát v0.4 an toàn và sao lưu SQLite (gồm WAL/SHM nếu có), thư mục tải dở `.flowdown-*` và dữ liệu quan trọng. Chạy v0.5 với đúng data-dir đã dùng. Migration thêm `retry_at`, `retry_count`, `priority`, `queue_name` và bảng `settings`, không đổi ID/đường dẫn đích/checkpoint. Tác vụ chưa hoàn tất vẫn yêu cầu nhập lại URL. Không dùng đồng thời hai phiên bản, không mở thư viện đã nâng cấp bằng phiên bản cũ nếu chưa khôi phục bản sao lưu.
+
+## Nâng cấp từ FlowDown v0.3
+
+Đóng FlowDown an toàn trước khi mở VietFetch. Sao lưu `library.sqlite3` và các file liên quan trong thư mục dữ liệu, cùng thư mục `.flowdown-*` cạnh file đích. VietFetch v0.4 giữ nguyên đường dẫn dữ liệu mặc định: `%LOCALAPPDATA%/FlowDown` (Windows), `~/Library/Application Support/FlowDown` (macOS), `$XDG_DATA_HOME/FlowDown` hoặc `~/.local/share/FlowDown` (Linux). Nếu trước đây dùng `--data-dir`, tiếp tục truyền đúng đường dẫn cũ. Giữ nguyên ID, schema và đường dẫn checkpoint; không tạo thư viện mới chỉ vì đổi tên. Không chạy đồng thời hai phiên bản; URL riêng vẫn cần nhập lại để resume. Tên module `flowdown` tiếp tục hỗ trợ tương thích; lệnh mới là `python -m vietfetch`.
+
+Bản v0.4 tập trung nhận diện: logo SVG/PNG, icon Windows/macOS, theme sáng/tối và cấu hình đóng gói mang tên VietFetch. Global cap và adaptive retry đã được thêm ở v0.5; browser handoff đã có mã nguồn thử nghiệm ở v0.6. Bộ logo nằm trong `branding/`; xem hướng dẫn tại `branding/GUIDELINES.md`.
+
+## Lịch sử nâng cấp từ v0.2
+
+Đóng v0.2 an toàn. Sao lưu thư mục dữ liệu ứng dụng và các thư mục `.flowdown-*` cạnh file đích, rồi chạy v0.3 với cùng `--data-dir` (hoặc mặc định tương ứng hệ điều hành). Migration chỉ thêm hai cột nullable `scheduled_at` và `stop_at`, không thay ID, đích, checksum hoặc checkpoint. Lượt chưa xong yêu cầu nhập lại URL như trước. Không chạy đồng thời hai phiên bản trên cùng thư viện; không dùng v0.2 để điều khiển lịch đã đặt bằng v0.3. Bản sao lưu có thể chứa đường dẫn và tên file cá nhân; không chia sẻ tùy tiện.
+
+## Kiểm thử
+
+```bash
+python3 -m unittest discover -s tests -v
+# Linux headless có Xvfb:
+xvfb-run -a python3 -m unittest discover -s tests -v
+```
+
+Báo cáo thực tế: `docs/QA_REPORT.md`, `docs/qa/test_results_v08.txt`. Báo cáo v0.2 được giữ riêng để truy vết. Screenshot trong `docs/qa/` là ứng dụng chạy thật với fixture cục bộ, không phải ảnh sản phẩm Windows/macOS.
+
+## Đóng gói thử nghiệm (trên máy đích)
+
+```bash
+python3 -m venv .venv
+# macOS: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1 (nếu chính sách máy cho phép)
+python -m pip install pyinstaller==6.12.0
+python tools/build_preview.py
+python tools/smoke_preview.py
+```
+
+Nếu không kích hoạt virtual environment, gọi trực tiếp `.venv/bin/python` trên macOS hoặc `.venv\Scripts\python.exe` trên Windows. PyInstaller tạo thư mục ứng dụng hoặc `.app` trên nền tảng tương ứng và thư mục console host `dist/VietFetchHost`; cần giữ tất cả thư viện trong thư mục dist. Workflow `.github/workflows/native-preview.yml` chạy theo yêu cầu trên runner Windows/macOS. Bước kiểm tra binary và host bắt buộc thành công trước upload. Gói `dist/browser-integration` đi kèm source extension và công cụ đăng ký (cần Python, chạy thủ công). Xem [checklist nghiệm thu](docs/RELEASE_CHECKLIST.md). Chưa chạy workflow, chưa có EXE/DMG/MSI đã ký. Không phân phối bản unsigned làm sản phẩm chính thức.
+
+Để kiểm tra source trong thư viện tạm, không mở dữ liệu cá nhân:
+
+```bash
+python -m vietfetch --smoke-test ./new-smoke-report.json
+```
+
+Đường dẫn report phải chưa tồn tại; cần môi trường có màn hình Tkinter. Trên Linux headless dùng `xvfb-run -a` trước lệnh. Đây là kiểm tra UI/assets/SQLite, không thay thế kiểm thử tải file hoặc browser E2E.
+
+## Hạn chế / quyết định kỹ thuật
+
+- Bản tham chiếu Python/Tkinter được chọn vì môi trường triển khai chưa có Rust/Cargo. Mục tiêu sản phẩm cuối vẫn là Tauri 2 + Rust + React như đặc tả v0.1, cần port engine và tái chạy bộ kiểm thử tương đương.
+- Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích v0.6 chuyển URL chủ động; chưa chặn trình tải mặc định của trình duyệt. Scheduler một lần và nhóm/ưu tiên đã hoạt động, chưa có lịch lặp hoặc lịch theo nhóm; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, kho credential và cooldown qua restart còn pending.
+- URL đầy đủ không ghi vào SQLite; origin rút gọn, hash của URL hiệu lực và ETag được lưu để đối chiếu. Không dùng đây như kho thông tin bí mật, vì metadata, tên file và đường dẫn vẫn lưu cục bộ. Sau restart phải nhập URL lại.
+- Dữ liệu phân đoạn lưu gần file đích trong thư mục ẩn `.flowdown-ID`; ghép file cần gần gấp đôi dung lượng. Tạo file đích bằng hard link no-clobber trên cùng filesystem; filesystem không hỗ trợ hard link (một số FAT/exFAT/network volume) bị từ chối thay vì ghi đè. Không phải giải pháp phát hành cuối.
+- Không có SHA-256 từ nguồn tin cậy thì digest tự tính không chứng minh tính xác thực nguồn. Trường hợp response không khai báo độ dài, thành công dựa trên kết thúc HTTP hợp lệ, không phải xác minh độ dài độc lập.
+- UI có song ngữ cơ bản; thông báo lỗi engine và một số nhãn vẫn là English. Theme/language chưa lưu qua phiên. Chưa có system tray, khả năng truy cập kiểm thử bằng screen reader thật, adaptive scaling hoàn chỉnh hoặc virtualization cho hàng nghìn bản ghi.
+- Dùng để thử nghiệm trên dữ liệu không quan trọng trước. Không xóa thư mục tải dở thủ công khi ứng dụng đang tải.
+
+## Native preview CI handover
+
+See [GitHub release setup](docs/GITHUB_RELEASE_SETUP.md) for the local Git bundle, private repository bootstrap, manually triggered native runner matrix, unsigned installer/portable ZIP/DMG recipes and the additional package QA gates. The application version remains 0.8.0; this is a release-engineering update, not a native beta release. No remote push or native run has yet been verified.
