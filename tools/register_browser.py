@@ -13,7 +13,8 @@ import shlex
 import sys
 import tempfile
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
 from flowdown.browser_bridge import HOST
 from flowdown.storage import app_data
 
@@ -99,20 +100,22 @@ def _registry(key, path, remove=False, check=False):
                 winreg.SetValueEx(k,'',0,winreg.REG_SZ,str(path))
 
 
-def main():
+def main(argv=None, *, installed_host=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('browser',choices=BROWSERS)
-    parser.add_argument('--host',type=Path,help='Absolute path to packaged console native host. Required on Windows.')
+    if installed_host is None:
+        parser.add_argument('--host',type=Path,help='Absolute path to packaged console native host. Required on Windows.')
     parser.add_argument('--extension-id',help='Actual unpacked Chromium ID, if different from bundled ID.')
     parser.add_argument('--apply',action='store_true',help='Perform per-user registration; otherwise preview only.')
     parser.add_argument('--remove',action='store_true',help='Remove only an exact matching registration; combine with --apply.')
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
+    explicit_host = installed_host or getattr(args, 'host', None)
     try:
-        if args.host is None and sys.platform=='win32':
+        if explicit_host is None and sys.platform=='win32':
             raise ValueError('Build native host first and supply --host with the VietFetchHost.exe path.')
         # Source-only launcher for POSIX. Absolute interpreter/source paths; no shell evaluation of URLs.
-        host=args.host.expanduser().resolve() if args.host else (app_data()/'native-messaging'/'vietfetch-host').resolve()
-        if args.host and (not host.is_file() or (sys.platform=='win32' and host.suffix.lower()!='.exe') or (sys.platform!='win32' and not os.access(host,os.X_OK))):
+        host=explicit_host.expanduser().resolve() if explicit_host else (app_data()/'native-messaging'/'vietfetch-host').resolve()
+        if explicit_host and (not host.is_file() or (sys.platform=='win32' and host.suffix.lower()!='.exe') or (sys.platform!='win32' and not os.access(host,os.X_OK))):
             raise ValueError('Choose an existing executable host.')
         path,registry=location(args.browser)
         expected=manifest(args.browser,host,args.extension_id)
@@ -124,7 +127,7 @@ def main():
             if registry:_registry(registry,path,remove=True)
             if exists:path.unlink()
         else:
-            if args.host is None:
+            if explicit_host is None:
                 # Keep shared launcher for other registered browsers on uninstall.
                 script='#!/bin/sh\nexec '+shlex.quote(sys.executable)+' '+shlex.quote(str(ROOT/'launch_host.py'))+' "$@"\n'
                 if host.is_symlink() or (host.exists() and host.read_text()!=script):

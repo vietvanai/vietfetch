@@ -44,7 +44,19 @@ py -3 tools\register_browser.py chrome --host .\dist\VietFetchHost\VietFetchHost
 
 Giữ nguyên toàn bộ thư mục `dist/VietFetchHost` và thư viện đi kèm, không chuyển riêng EXE. Script ghi manifest riêng dưới thư mục dữ liệu và khóa `HKCU` NativeMessagingHosts trong các registry view; không cần HKLM. Nếu ID Chromium thực tế khác ID trong package, bổ sung `--extension-id <ID 32 ký tự>` vào lệnh preview/apply/remove. Firefox chỉ nhận đúng ID preview đi kèm. Đường dẫn manifest của Brave và Windows Registry thực tế còn cần kiểm tra trên máy đích; không báo PASS khi chỉ có cấu hình dự kiến. Với Chrome/Chromium profile có `--user-data-dir` khác mặc định, cần xác minh vị trí NativeMessagingHosts tương ứng; script dùng đường dẫn mặc định, không sửa các profile tùy ý.
 
-**Gói native preview sau CI:** mở executable VietFetch trong `dist`, thư mục extension và script đăng ký nằm trong `dist/browser-integration`. Từ thư mục đó, chạy script với `--host` trỏ đến console host đã build ở `dist/VietFetchHost` (Windows: `VietFetchHost.exe`, macOS: `VietFetchHost`). Preview trước khi thêm `--apply`. Script vẫn cần Python. Không sử dụng GUI executable làm native host.
+**Gói native preview:** dùng console host có sẵn trong thư mục `VietFetchHost`. Lệnh đầu cho xem cấu hình. Chạy lại với `--apply` để đăng ký cho tài khoản hiện tại. Giữ nguyên thư mục chứa host sau khi đăng ký.
+
+```powershell
+.\VietFetchHost\VietFetchHost.exe --register-browser chrome
+.\VietFetchHost\VietFetchHost.exe --register-browser chrome --apply
+```
+
+```bash
+./VietFetchHost/VietFetchHost --register-browser chrome
+./VietFetchHost/VietFetchHost --register-browser chrome --apply
+```
+
+Để gỡ đăng ký, dùng lại lệnh tương ứng với `--remove --apply` trước khi gỡ hoặc di chuyển gói. Có thể thay `chrome` bằng tên trình duyệt được hỗ trợ. Gói native đã kèm dữ liệu ID của tiện ích và dùng đường dẫn console host đang chạy.
 
 ## 4. Sử dụng và QA thủ công
 

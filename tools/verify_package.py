@@ -7,6 +7,18 @@ from package_native import ROOT, VERSION, write_checksums
 OUT=ROOT/'release-out'
 
 
+def verify_registration_preview(host):
+    command = [str(host), '--register-browser', 'chrome']
+    output = subprocess.run(command, capture_output=True, check=True, timeout=30).stdout
+    result = json.loads(output)
+    content = result['content']
+    if result['apply'] or result['operation'] != 'register' or Path(content['path']) != host.resolve():
+        raise RuntimeError('Bundled host registration preview failed.')
+    if (content['name'] != 'com.vietfetch.handoff' or content['type'] != 'stdio'
+            or content['allowed_origins'] != ['chrome-extension://ckkboiobggcfgonlichhndcgfjoghban/']):
+        raise RuntimeError('Unexpected browser registration allowlist.')
+
+
 def smoke(app,host,report):
     subprocess.run([str(app),'--smoke-test',str(report)],check=True,timeout=90)
     result=json.loads(report.read_text(encoding='utf-8'))
@@ -15,6 +27,7 @@ def smoke(app,host,report):
     output=subprocess.run([str(host)],input=struct.pack('=I',0),capture_output=True,timeout=30,check=True).stdout
     if len(output)<4 or struct.unpack('=I',output[:4])[0]!=len(output)-4 or json.loads(output[4:])!={'ok':False,'code':'invalid_request'}:
         raise RuntimeError('Installed host smoke failed.')
+    verify_registration_preview(host)
     return result
 
 

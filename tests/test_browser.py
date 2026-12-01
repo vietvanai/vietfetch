@@ -1,4 +1,5 @@
 """Native handoff and registration contract; no network downloads."""
+from contextlib import redirect_stdout
 import io
 import json
 import os
@@ -11,7 +12,7 @@ import unittest
 from multiprocessing.connection import Client
 from flowdown.browser_bridge import BrowserBridge, HOST, MAX_FRAME, MAX_PENDING, SESSION, decode, encode, forward, request
 from flowdown.native_host import read_message, serve, write_message
-from tools.register_browser import BROWSERS, extension_id, location, manifest, verify_existing
+from tools.register_browser import BROWSERS, extension_id, location, main as register_browser, manifest, verify_existing
 
 ROOT = Path(__file__).resolve().parents[1]
 PING = {'v':1,'action':'ping'}
@@ -103,6 +104,14 @@ class RegistrationTests(unittest.TestCase):
             win,reg=location(browser,'win32',data='/isolated');self.assertTrue(reg.endswith('NativeMessagingHosts\\'+HOST));self.assertEqual(win.name,HOST+'.json')
             mac,reg=location(browser,'darwin',home='/isolated');self.assertIsNone(reg);self.assertEqual(mac.parent.name,'NativeMessagingHosts')
         with self.assertRaises(ValueError):manifest('chrome',Path('/host'),'*')
+    def test_packaged_host_previews_its_own_path_without_writing(self):
+        current_host = Path(sys.executable)
+        with io.StringIO() as stdout, redirect_stdout(stdout):
+            self.assertEqual(register_browser(['chrome'], installed_host=current_host), 0)
+            preview = json.loads(stdout.getvalue())
+        self.assertFalse(preview['apply'])
+        self.assertEqual(preview['content'], manifest('chrome', current_host.resolve()))
+
     def test_conflicting_registration(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'host.json';m=manifest('chrome',Path('/preview/host'));self.assertFalse(verify_existing(p,m));p.write_text(json.dumps(m));self.assertTrue(verify_existing(p,m))

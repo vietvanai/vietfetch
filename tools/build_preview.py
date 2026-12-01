@@ -12,7 +12,10 @@ cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--o
 if sys.platform=='darwin': cmd+=['--osx-bundle-identifier','com.vietfetch.downloadmanager']
 subprocess.run(cmd+[str(ROOT/'launch.py')],cwd=ROOT,check=True)
 # Keep native messaging stdout binary and separate from the windowed app.
-subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean','--console','--onedir','--name','VietFetchHost',str(ROOT/'launch_host.py')],cwd=ROOT,check=True)
+host_cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--console', '--onedir', '--name', 'VietFetchHost']
+for family in ('chromium', 'firefox'):
+    host_cmd += ['--add-data', f"{ROOT/'browser'/family/'manifest.json'}:browser/{family}"]
+subprocess.run(host_cmd + [str(ROOT/'launch_host.py')], cwd=ROOT, check=True)
 
 # Ship the exact extension source and registration instructions with the preview.
 # The registration script remains an explicit Python-based per-user action.
