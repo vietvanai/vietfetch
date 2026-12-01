@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: native-preview-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   preview:
     strategy:
@@ -47,6 +47,15 @@ jobs:
         run: python tools/build_preview.py
       - name: Verify native app and host (required)
         run: python tools/smoke_preview.py
+      - name: Ensure Inno Setup compiler for EXE
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path $compiler)) {
+            choco install innosetup --version=6.5.4 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Install WiX for MSI
         if: runner.os == 'Windows'
         shell: pwsh
