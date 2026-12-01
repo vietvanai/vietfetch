@@ -1,0 +1,169 @@
+"""Display-required integration tests. Run with xvfb on Linux or a real desktop."""
+import os
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+import unittest
+from pathlib import Path
+from flowdown.app import App
+from flowdown.engine import Engine
+from test_engine import Server, DATA, SHA
+
+
+def descendants(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from descendants(child)
+
+@unittest.skipIf(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),'GUI display not available')
+class TestDesktop(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.folder=Path(self.temp.name)
+        self.root=tk.Tk(); self.engine=Engine(self.folder/'library'); self.app=App(self.root,self.engine,'en'); self.root.update()
+        self.server=Server(); self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start(); self.base=f'http://127.0.0.1:{self.server.server_port}'
+    def tearDown(self):
+        self.root.destroy(); self.engine.close(); self.server.shutdown(); self.server.server_close(); self.thread.join(); self.temp.cleanup()
+    def wait(self,predicate,timeout=6):
+        end=time.monotonic()+timeout
+        while time.monotonic()<end:
+            self.root.update()
+            if predicate():return
+            time.sleep(.02)
+        self.fail('GUI condition timed out')
+    def test_add_dialog_download_and_filters(self):
+        self.app.add_dialog(); self.root.update(); w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        self.assertEqual(len(entries),5)
+        for i,val in enumerate([self.base+'/file',str(self.folder/'actual.bin'),SHA,'4','0']):
+            entries[i].delete(0,'end'); entries[i].insert(0,val)
+        button=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Add and download')
+        self.assertLessEqual(button.winfo_rooty()+button.winfo_height(),w.winfo_rooty()+w.winfo_height())
+        button.invoke()
+        self.wait(lambda:any(r['state']=='completed' for r in self.engine.list())); self.app.refresh(); self.root.update()
+        self.assertEqual((self.folder/'actual.bin').read_bytes(),DATA); self.assertEqual(len(self.app.tree.get_children()),1)
+        self.app.set_filter('paused'); self.assertEqual(len(self.app.tree.get_children()),0)
+        self.app.set_filter('completed'); self.assertEqual(len(self.app.tree.get_children()),1)
+        self.app.search.set('missing'); self.app.refresh(); self.assertEqual(len(self.app.tree.get_children()),0)
+    def test_theme_locale_and_window(self):
+        self.app.toggle_theme(); self.root.update(); self.assertEqual(self.app.theme,'dark')
+        self.app.toggle_language(); self.root.update(); self.assertEqual(self.app.tree.heading('file')['text'],'Tên file')
+        self.root.geometry('1000x650'); self.root.update()
+        for b in self.app.buttons.values():
+            self.assertLessEqual(b.winfo_rootx()+b.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
+            self.assertTrue(b.winfo_ismapped());self.assertLessEqual(b.winfo_rooty()+b.winfo_height(),b.master.winfo_rooty()+b.master.winfo_height());self.assertLessEqual(b.winfo_rooty()+b.winfo_height(),self.app.footer.winfo_rooty())
+        for b in self.app.nav.values(): self.assertTrue(b.winfo_ismapped())
+    def test_batch_preview_confirm_real_download(self):
+        self.app.batch_dialog(); self.root.update(); w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        text=next(x for x in descendants(w) if isinstance(x,tk.Text)); text.insert('1.0',self.base+'/file\n'+self.base+'/single')
+        entry=next(x for x in descendants(w) if isinstance(x,ttk.Entry)); entry.delete(0,'end'); entry.insert(0,str(self.folder))
+        buttons={x.cget('text'):x for x in descendants(w) if isinstance(x,ttk.Button)}
+        self.assertEqual(str(buttons['Confirm downloads'].cget('state')),'disabled')
+        buttons['Preview'].invoke(); self.root.update(); self.assertEqual(str(buttons['Confirm downloads'].cget('state')),'normal')
+        self.assertLessEqual(buttons['Confirm downloads'].winfo_rooty()+buttons['Confirm downloads'].winfo_height(),w.winfo_rooty()+w.winfo_height())
+        buttons['Confirm downloads'].invoke(); self.wait(lambda:len(self.engine.list())==2 and all(r['state']=='completed' for r in self.engine.list()))
+        self.assertEqual((self.folder/'file').read_bytes(),DATA); self.assertEqual((self.folder/'single').read_bytes(),DATA)
+    def test_schedule_dialog_and_cancel(self):
+        from flowdown.schedule import format_time
+        id=self.engine.add(self.base+'/file',self.folder/'scheduled.bin',start=False)
+        self.app.selected=id;self.app.refresh();self.root.update()
+        self.app.buttons['schedule'].invoke();self.root.update()
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        self.assertEqual(len(entries),2)
+        entries[0].delete(0,'end');entries[0].insert(0,format_time(time.time()+60))
+        b=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save schedule')
+        self.assertLessEqual(b.winfo_rooty()+b.winfo_height(),w.winfo_rooty()+w.winfo_height())
+        b.invoke();self.root.update();self.assertEqual(self.app.filter,'scheduled');self.assertEqual(self.engine.list()[0]['state'],'scheduled')
+        self.app.selected=id;self.app.refresh();self.app.buttons['schedule'].invoke();self.root.update()
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Cancel schedule').invoke();self.root.update()
+        self.assertEqual(self.engine.list()[0]['state'],'paused');self.assertEqual(self.server.requested,[])
+
+    def test_vietfetch_logo_and_theme(self):
+        self.assertEqual(self.root.title(),'VietFetch 0.8')
+        self.assertEqual(self.app.brand_label.cget('text'),'VietFetch')
+        self.assertEqual(self.app.brand_image.width(),168)
+        self.assertEqual(self.app.window_icon.width(),64)
+        light=self.app.brand_image.get(5,9)
+        self.app.toggle_theme(); self.root.update()
+        self.assertEqual(self.app.brand_image.width(),168)
+        self.assertNotEqual(light,self.app.brand_image.get(5,9))
+        self.assertLessEqual(self.app.brand_label.winfo_width(),170)
+        self.app.toggle_language(); self.root.update()
+        self.assertEqual(self.app.brand_label.cget('text'),'VietFetch')
+
+    def test_download_settings_dialog(self):
+        self.app.settings_dialog();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        self.assertEqual(len(entries),2)
+        for e,value in zip(entries,('2048','3')):e.delete(0,'end');e.insert(0,value)
+        button=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save')
+        self.assertLessEqual(button.winfo_rooty()+button.winfo_height(),w.winfo_rooty()+w.winfo_height());button.invoke();self.root.update()
+        self.assertEqual(self.engine.settings(),{'global_limit':2097152,'max_retries':3});self.assertIn('2.0 MiB/s',self.app.footer.cget('text'))
+
+    def test_queue_dialog_and_group_filter(self):
+        a=self.engine.add(self.base+'/file',self.folder/'a.bin',start=False);b=self.engine.add(self.base+'/file',self.folder/'b.bin',start=False)
+        self.app.selected=a;self.app.refresh();self.root.update();self.app.buttons['queue_edit'].invoke();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        entry=next(x for x in descendants(w) if isinstance(x,ttk.Entry) and not isinstance(x,ttk.Combobox));entry.insert(0,'Work')
+        combo=next(x for x in descendants(w) if isinstance(x,ttk.Combobox));combo.current(2)
+        next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save').invoke();self.root.update()
+        r=next(r for r in self.engine.list() if r['id']==a);self.assertEqual((r['queue_name'],r['priority']),('Work',1))
+        self.app.group_combo.current(2);self.app.select_group();self.root.update();self.assertEqual(self.app.tree.get_children(),(a,))
+        self.app.toggle_language();self.root.update();self.assertEqual(self.app.tree.get_children(),(a,));self.assertIn('Work',self.app.group_combo.get())
+        self.app.group_combo.current(1);self.app.select_group();self.root.update();self.assertEqual(self.app.tree.get_children(),(b,))
+
+    def test_browser_handoff_consent_and_real_download(self):
+        from flowdown.browser_bridge import forward, SESSION
+        self.assertIsNone(self.app.bridge)
+        self.app.browser_button.invoke();self.root.update()
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Enable handoff').invoke();self.root.update()
+        self.assertIsNotNone(self.app.bridge);self.assertTrue((self.engine.data_dir/SESSION).exists())
+        next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Close').invoke();self.root.update()
+        msg={'v':1,'action':'offer','url':self.base+'/file?token=FIXTURE'}
+        self.assertEqual(forward(self.engine.data_dir,msg)['code'],'queued')
+        self.wait(lambda:any(isinstance(x,tk.Toplevel) and x.title()=='Review browser link' for x in self.root.winfo_children()))
+        self.assertEqual(self.engine.list(),[]);self.assertEqual(self.server.requested,[])
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Cancel').invoke();self.root.update()
+        self.assertEqual(self.engine.list(),[])
+        self.assertEqual(forward(self.engine.data_dir,msg)['code'],'queued')
+        self.wait(lambda:any(isinstance(x,tk.Toplevel) and x.title()=='Review browser link' for x in self.root.winfo_children()))
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        self.assertEqual(entries[0].get(),msg['url']);self.assertEqual(entries[1].get(),'')
+        entries[1].insert(0,str(self.folder/'browser.bin'));entries[2].insert(0,SHA)
+        button=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Add and download');self.assertLessEqual(button.winfo_rooty()+button.winfo_height(),w.winfo_rooty()+w.winfo_height());button.invoke()
+        self.wait(lambda:len(self.engine.list())==1 and self.engine.list()[0]['state']=='completed');self.assertEqual((self.folder/'browser.bin').read_bytes(),DATA)
+        self.app.browser_button.invoke();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Disable handoff').invoke()
+        self.assertEqual(forward(self.engine.data_dir,msg)['code'],'unavailable');self.assertFalse((self.engine.data_dir/SESSION).exists())
+
+    def test_category_and_group_actions_scope(self):
+        from unittest.mock import patch
+        a=self.engine.add(self.base+'/slow',self.folder/'a.pdf',start=False)
+        b=self.engine.add(self.base+'/file',self.folder/'b.zip',start=False)
+        for i in (a,b):self.engine.set_queue(i,'Work',0)
+        self.app.refresh();self.root.update();self.app.group_combo.current(2);self.app.select_group()
+        self.app.category_combo.current(1);self.app.select_category();self.assertEqual(self.app.tree.get_children(),(a,))
+        self.app.toggle_language();self.root.update();self.assertEqual(self.app.tree.get_children(),(a,))
+        self.app.toggle_language();self.root.update();self.app.group_action_button.invoke();self.root.update()
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));self.assertEqual(w.title(),'Group actions')
+        with patch('flowdown.app.messagebox.askyesno',return_value=False):
+            next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Resume group').invoke()
+        self.assertEqual(self.server.requested,[])
+        with patch('flowdown.app.messagebox.askyesno',return_value=True):
+            next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Resume group').invoke()
+        self.wait(lambda:all(r['state']=='completed' for r in self.engine.list()),timeout=10)
+        self.assertEqual((self.folder/'a.pdf').read_bytes(),DATA);self.assertEqual((self.folder/'b.zip').read_bytes(),DATA)
+        self.assertTrue(any('Commands issued: 2' in x.cget('text') for x in descendants(w) if isinstance(x,ttk.Label)))
+
+    def test_compact_layout_detail_and_navigation(self):
+        self.root.geometry('1000x650');self.root.update()
+        for lang in ('en','vi'):
+            if self.app.lang!=lang:self.app.toggle_language();self.root.update()
+            self.assertGreaterEqual(self.app.detail_panel.winfo_width(),245)
+            for x in (self.app.language_button,self.app.side_version,self.app.category_combo,self.app.group_combo,self.app.group_action_button,*self.app.buttons.values()):
+                self.assertGreater(x.winfo_width(),1);self.assertGreater(x.winfo_height(),15)
+                self.assertLessEqual(x.winfo_rootx()+x.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
+                self.assertLessEqual(x.winfo_rooty()+x.winfo_height(),self.root.winfo_rooty()+self.root.winfo_height())

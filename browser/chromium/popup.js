@@ -1,0 +1,35 @@
+const HOST = 'com.vietfetch.handoff';
+const input = document.getElementById('url');
+const status = document.getElementById('status');
+const buttons = [document.getElementById('send'), document.getElementById('check')];
+const messages = {
+  ready: 'Connected. You can send a link.',
+  queued: 'Link received. Choose a destination and confirm in VietFetch.',
+  busy: 'Review pending links in VietFetch, then try again.',
+  unavailable: 'Open VietFetch and enable Browser handoff.',
+  disabled: 'Enable Browser handoff in VietFetch.',
+  invalid_request: 'Use a direct HTTP(S) URL without embedded credentials.',
+  unauthorized: 'Re-enable the connection in VietFetch.'
+};
+function send(action, url) {
+  buttons.forEach(b => b.disabled = true);
+  status.textContent = 'Connecting…';
+  const message = action === 'offer' ? {v: 1, action, url} : {v: 1, action};
+  chrome.runtime.sendNativeMessage(HOST, message, reply => {
+    // Do not echo browser errors, paths or potentially secret-bearing URLs.
+    const error = chrome.runtime.lastError;
+    buttons.forEach(b => b.disabled = false);
+    status.textContent = error ? 'Native host unavailable. Check the registration guide.' : (messages[reply && reply.code] || messages.unavailable);
+    if (!error && reply && reply.code === 'queued') input.value = '';
+    (chrome.action || chrome.browserAction).setBadgeText({text: ''});
+  });
+}
+document.getElementById('form').addEventListener('submit', e => {
+  e.preventDefault(); const url = input.value.trim();
+  try {
+    const p = new URL(url);
+    if (!['https:', 'http:'].includes(p.protocol) || p.username || p.password || new TextEncoder().encode(url).length > 8192) throw new Error();
+  } catch (_) {status.textContent = messages.invalid_request; return;}
+  send('offer', url);
+});
+document.getElementById('check').addEventListener('click', () => send('ping'));

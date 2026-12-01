@@ -1,0 +1,15 @@
+test_checkpoint_disk_full_preserves_committed_prefix (test_release.ReleaseTests.test_checkpoint_disk_full_preserves_committed_prefix) ... ok
+test_low_space_preflight_never_publishes (test_release.ReleaseTests.test_low_space_preflight_never_publishes) ... ok
+test_process_crash_after_publish_recovers_without_network (test_release.ReleaseTests.test_process_crash_after_publish_recovers_without_network) ... ok
+test_process_crash_before_publish_requires_link_and_preserves_parts (test_release.ReleaseTests.test_process_crash_before_publish_requires_link_and_preserves_parts) ... ok
+test_publish_failure_no_overwrite_and_retry (test_release.ReleaseTests.test_publish_failure_no_overwrite_and_retry) ... ok
+test_real_128_mib_parallel_file (test_release.ReleaseTests.test_real_128_mib_parallel_file) ... ok
+test_recovery_refuses_different_inode_even_if_bytes_match (test_release.ReleaseTests.test_recovery_refuses_different_inode_even_if_bytes_match) ... ok
+test_recovery_refuses_modified_published_inode (test_release.ReleaseTests.test_recovery_refuses_modified_published_inode) ... ok
+test_staging_hardlink_never_truncates_other_file (test_release.ReleaseTests.test_staging_hardlink_never_truncates_other_file) ... ok
+test_unknown_size_merge_space_check (test_release.ReleaseTests.test_unknown_size_merge_space_check) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 6.671s
+
+OK

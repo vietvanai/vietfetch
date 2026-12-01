@@ -1,0 +1,804 @@
+"""Local-first HTTP(S) download engine. Standard library only."""
+from __future__ import annotations
+import concurrent.futures as cf
+import errno
+import stat
+from email.utils import parsedate_to_datetime
+import math
+import ssl
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from .schedule import validate_window
+
+CHUNK = 128 * 1024
+TIMEOUT = 15
+ACTIVE = ('queued', 'probing', 'downloading', 'pausing', 'verifying')
+
+class DownloadError(Exception): pass
+class NeedsLink(DownloadError): pass
+class RangeUnsatisfiable(DownloadError): pass
+class Paused(Exception): pass
+class SegmentAborted(DownloadError): pass
+class TransientError(DownloadError):
+    def __init__(self, message, status=None, retry_after=0):
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def retry_after_seconds(value, now=None):
+    """RFC Retry-After delta seconds or HTTP-date. Never expose raw headers."""
+    if not value: return 0
+    value = value.strip()
+    try:
+        if re.fullmatch(r'[0-9]+', value):
+            return float(value) if len(value) < 16 else math.inf
+        dt = parsedate_to_datetime(value)
+        if dt.tzinfo is None: return 0
+        return max(0, dt.timestamp() - (time.time() if now is None else now))
+    except (ValueError, TypeError, OverflowError, OSError): return 0
+
+
+def read_http(response, size):
+    try: return response.read(size)
+    except ssl.SSLError as e:
+        if not isinstance(e, ssl.SSLEOFError):
+            raise DownloadError('TLS connection failed; check certificate and link.') from None
+        raise TransientError('TLS connection interrupted.') from None
+    except (OSError, http.client.HTTPException):
+        raise TransientError('Network interrupted during transfer.') from None
+
+
+def validate_url(url: str) -> str:
+    url = url.strip()
+    try:
+        p = urllib.parse.urlsplit(url)
+        _ = p.port
+    except ValueError:
+        raise DownloadError('Invalid URL.') from None
+    if p.scheme.lower() not in ('http', 'https') or not p.hostname or p.username is not None or p.password is not None or any(ord(c) < 32 or c.isspace() for c in url):
+        raise DownloadError('Use a valid HTTP(S) URL without embedded credentials.')
+    return urllib.parse.urlunsplit(p._replace(fragment=''))
+
+
+def suggested_name(url: str) -> str:
+    name = urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/', 1)[-1])
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .') or 'download'
+    if name.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))}:
+        name = '_' + name
+    return name[:160]
+
+
+def public_url(url: str) -> str:
+    p = urllib.parse.urlsplit(url)
+    # Any URL may contain a token in its path. Do not persist full URLs.
+    return f'{p.scheme}://{p.netloc}/...'
+
+
+def valid_hash(value: str | None) -> str | None:
+    if not value: return None
+    value = value.strip().lower()
+    if not re.fullmatch(r'[0-9a-f]{64}', value):
+        raise DownloadError('SHA-256 must contain 64 hexadecimal characters.')
+    return value
+
+
+def strong_etag(headers):
+    v = headers.get('ETag', '').strip()
+    return v if len(v) >= 2 and v.startswith('"') and v.endswith('"') else None
+
+
+def content_length(headers):
+    v = headers.get('Content-Length')
+    if v is None: return None
+    if not re.fullmatch(r'[0-9]+', v): raise DownloadError('Invalid Content-Length.')
+    return int(v)
+
+
+def parse_range(headers):
+    m = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', headers.get('Content-Range', ''))
+    if not m: raise DownloadError('Missing or invalid Content-Range.')
+    start, end, total = map(int, m.groups())
+    if not (0 <= start <= end < total): raise DownloadError('Invalid byte range.')
+    return start, end, total
+
+
+class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        newurl = validate_url(newurl)
+        if urllib.parse.urlsplit(req.full_url).scheme == 'https' and urllib.parse.urlsplit(newurl).scheme != 'https':
+            raise DownloadError('HTTPS downgrade blocked.')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(SafeRedirect())
+
+
+def open_http(url, headers=None):
+    h = {'Accept-Encoding': 'identity', 'User-Agent': 'VietFetch/0.8'}
+    h.update(headers or {})
+    try:
+        r = OPENER.open(urllib.request.Request(url, headers=h), timeout=TIMEOUT)
+    except urllib.error.HTTPError as e:
+        status = e.code
+        delay = retry_after_seconds(e.headers.get('Retry-After'))
+        e.close()
+        if status == 416: raise RangeUnsatisfiable("HTTP 416: range unavailable.") from None
+        if status in (401, 403, 410): raise NeedsLink(f'HTTP {status}: renewed access or link required.') from None
+        if status in (408, 429, 500, 502, 503, 504): raise TransientError(f'HTTP {status}: temporary server error.', status, delay) from None
+        raise DownloadError(f'HTTP {status}: request failed.') from None
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLError): raise DownloadError('TLS validation failed; check certificate and link.') from None
+        raise TransientError('Network connection failed.') from None
+    except ssl.SSLError:
+        raise DownloadError('TLS connection failed; check certificate and link.') from None
+    except (OSError, http.client.HTTPException):
+        raise TransientError('Network connection failed.') from None
+    except ValueError:
+        raise DownloadError('Invalid HTTP request.') from None
+    if r.headers.get('Content-Encoding', 'identity').lower() != 'identity':
+        r.close(); raise DownloadError('Unexpected content encoding; download stopped safely.')
+    return r
+
+
+def resource_key(url):
+    return hashlib.sha256(url.encode('utf-8')).hexdigest()
+
+@dataclass(frozen=True)
+class Probe:
+    total: int | None
+    etag: str | None
+    ranged: bool
+    identity: str
+
+
+def probe(url):
+    try:
+        r = open_http(url, {'Range': 'bytes=0-0'})
+    except RangeUnsatisfiable:
+        r = open_http(url)
+    with r:
+        tag = strong_etag(r.headers)
+        identity = resource_key(r.geturl())
+        if r.status == 206:
+            a, b, total = parse_range(r.headers)
+            if (a, b) != (0, 0) or content_length(r.headers) not in (None, 1):
+                raise DownloadError('Invalid probe response.')
+            if len(read_http(r,2)) != 1: raise TransientError('Incomplete probe response.')
+            return Probe(total, tag, bool(tag), identity)
+        if r.status == 200:
+            return Probe(content_length(r.headers), tag, False, identity)
+        raise DownloadError('Unexpected response to probe.')
+
+
+def checkpoint(part, out, n, digest):
+    out.flush(); os.fsync(out.fileno())
+    meta = part.with_suffix('.json'); tmp = part.with_suffix('.json.tmp')
+    if meta.is_symlink() or tmp.is_symlink(): raise DownloadError('Unsafe checkpoint path.')
+    with tmp.open('w',encoding='utf-8') as f:
+        json.dump({'bytes':n,'sha256':digest.hexdigest()}, f)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(tmp,meta)
+
+
+def restore_part(part, max_size):
+    meta = part.with_suffix('.json')
+    if part.is_symlink() or meta.is_symlink(): raise DownloadError('Unsafe partial file.')
+    digest = hashlib.sha256()
+    if not meta.exists():
+        if part.exists():
+            with part.open('wb'): pass
+        return 0,digest
+    try:
+        record = json.loads(meta.read_text(encoding='utf-8')); n = record['bytes']; expected = record['sha256']
+        if type(n) is not int or not 0 <= n <= max_size or not part.exists() or part.stat().st_size < n:
+            raise ValueError()
+        with part.open('r+b') as f:
+            remaining = n
+            while remaining:
+                data = f.read(min(CHUNK,remaining))
+                if not data: raise ValueError()
+                digest.update(data); remaining -= len(data)
+            if digest.hexdigest() != expected: raise ValueError()
+            f.truncate(n)
+        return n,digest
+    except (ValueError, KeyError, TypeError, OSError):
+        raise DownloadError('Local checkpoint is damaged; partials retained for inspection.') from None
+
+
+def file_digest(path):
+    sha = hashlib.sha256()
+    size = 0
+    with path.open('rb') as inp:
+        while buf := inp.read(CHUNK):
+            sha.update(buf)
+            size += len(buf)
+    return size, sha.hexdigest()
+
+
+def require_space(folder, needed):
+    if shutil.disk_usage(folder).free < needed:
+        raise DownloadError('Insufficient disk space for download and verified final file; partials retained.')
+
+
+def disk_error(exc):
+    if exc.errno in (errno.ENOSPC, getattr(errno, 'EDQUOT', -1)):
+        return 'Insufficient disk space or storage quota; partial data retained.'
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return 'Destination or storage is not writable; partial data retained.'
+    return 'I/O failure or interrupted transfer; partial data retained.'
+
+
+def split_ranges(total: int, count: int):
+    n = min(total, count)
+    if not n: return []
+    return [(total*i//n, total*(i+1)//n-1) for i in range(n)]
+
+
+class Limiter:
+    """Shared payload pacing, cancellable and dynamically configurable.
+
+    A bounded token bucket permits at most one CHUNK of idle credit. Payload
+    is charged after socket read and before disk write; this is not a wire cap.
+    """
+    def __init__(self, rate):
+        self.rate = rate
+        self.tokens = 0.0
+        self.last = time.monotonic()
+        self.lock = threading.Lock()
+    def set_rate(self, rate):
+        with self.lock:
+            if rate != self.rate:
+                self.rate = rate; self.tokens = 0.0; self.last = time.monotonic()
+    def wait(self, size, stop, abort=None):
+        while True:
+            if stop.is_set(): raise Paused()
+            if abort is not None and abort.is_set(): raise SegmentAborted('Other segment failed.')
+            with self.lock:
+                if not self.rate: return
+                now = time.monotonic()
+                self.tokens = min(max(CHUNK,size), self.tokens + max(0,now-self.last)*self.rate)
+                self.last = now
+                if self.tokens >= size:
+                    self.tokens -= size
+                    return
+                delay = (size-self.tokens)/self.rate
+            if stop.wait(min(.05, delay)): raise Paused()
+
+
+class Engine:
+    def __init__(self, data_dir: Path, max_active=3):
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        # Single manager per database. OS releases the lock after process termination.
+        self._lockfile = (self.data_dir/'manager.lock').open('a+b')
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                self._lockfile.seek(0); self._lockfile.write(b'0'); self._lockfile.flush(); self._lockfile.seek(0)
+                msvcrt.locking(self._lockfile.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._lockfile.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self._lockfile.close(); raise DownloadError('Another VietFetch/FlowDown instance is using this library.') from None
+        self.db = sqlite3.connect(self.data_dir/'library.sqlite3', check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
+        self.db.execute('''CREATE TABLE IF NOT EXISTS downloads(
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, origin TEXT NOT NULL,
+          target TEXT UNIQUE NOT NULL, state TEXT NOT NULL, total INTEGER,
+          downloaded INTEGER NOT NULL DEFAULT 0, etag TEXT, mode TEXT,
+          ranges TEXT, connections INTEGER NOT NULL, expected_hash TEXT,
+          actual_hash TEXT, resource_key TEXT, error TEXT, speed_limit INTEGER NOT NULL DEFAULT 0,
+          created REAL NOT NULL, updated REAL NOT NULL)''')
+        # Additive migration; leave all existing download IDs and checkpoints intact.
+        columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
+        for col, spec in (('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER')):
+            if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
+        self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
+        self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
+        self._recover_publications()
+        self.db.execute("UPDATE downloads SET state='needs_link', error='Re-enter the source URL to resume safely.', retry_at=NULL, retry_count=0 WHERE state IN ('queued','probing','downloading','pausing','verifying','paused','error','needs_link','scheduled','retry_wait')")
+        self.db.commit()
+        self.urls = {}  # private URL only in memory, never in DB/export
+        self.workers = {}
+        self.stops = {}
+        self.progress = {}
+        self.max_active = max(1, min(int(max_active), 3))
+        settings = dict(self.db.execute('SELECT key,value FROM settings'))
+        self.global_limiter = Limiter(settings['global_limit'])
+        self.max_retries = settings['max_retries']
+        self.retry_deadlines = {}
+        self.host_cooldown = {}
+        self.closed = False
+        self._scheduler_stop = threading.Event()
+        self._scheduler = threading.Thread(target=self._schedule_loop, name='flowdown-scheduler', daemon=True)
+        self._scheduler.start()
+
+    def _recover_publications(self):
+        """Recover only a proven publication; never create or replace a file here.
+
+        A durable digest/size is recorded before os.link. A target must still
+        be the very same regular file as the stage AND match the digest. A
+        collision or uncertain identity remains for explicit user review.
+        """
+        rows = list(self.db.execute("SELECT * FROM downloads WHERE state != 'completed' AND publish_hash IS NOT NULL AND publish_size IS NOT NULL"))
+        for r in rows:
+            row = dict(r)
+            target = Path(row['target'])
+            work = self._workdir(row)
+            stage = work/'final.tmp'
+            try:
+                if work.is_symlink() or stage.is_symlink() or target.is_symlink():
+                    continue
+                if not stat.S_ISREG(stage.stat().st_mode) or not stat.S_ISREG(target.stat().st_mode):
+                    continue
+                if not os.path.samefile(stage, target) or target.stat().st_size != row['publish_size']:
+                    continue
+                size, digest = file_digest(target)
+                if (size, digest) != (row['publish_size'], row['publish_hash']):
+                    continue
+                if row['expected_hash'] and digest != row['expected_hash']:
+                    continue
+            except (OSError, ValueError):
+                continue
+            self._set(row['id'], state='completed', downloaded=size, total=size,
+                      actual_hash=digest, error=None, scheduled_at=None,
+                      stop_at=None, retry_at=None, publish_hash=None, publish_size=None)
+            # Commit before cleanup. If cleanup fails, leave data intact.
+            try: shutil.rmtree(work)
+            except OSError: pass
+
+    def _get(self, id):
+        with self.lock:
+            r = self.db.execute('SELECT * FROM downloads WHERE id=?', (id,)).fetchone()
+            if not r: raise DownloadError('Download not found.')
+            return dict(r)
+
+    def _set(self, id, **fields):
+        with self.lock:
+            fields['updated'] = time.time()
+            sql = ','.join(f'{k}=?' for k in fields)
+            self.db.execute(f'UPDATE downloads SET {sql} WHERE id=?', (*fields.values(), id))
+            self.db.commit()
+
+    def list(self):
+        with self.lock:
+            rows = [dict(r) for r in self.db.execute('SELECT * FROM downloads ORDER BY created DESC')]
+            for r in rows:
+                if r['id'] in self.progress: r.update(self.progress[r['id']])
+            return rows
+
+    def settings(self):
+        with self.lock: return {'global_limit': self.global_limiter.rate, 'max_retries': self.max_retries}
+
+    def configure(self, global_limit, max_retries):
+        if type(global_limit) is not int or not 0 <= global_limit <= 2**40: raise DownloadError('Global limit must be a non-negative integer (bytes/s).')
+        if type(max_retries) is not int or not 0 <= max_retries <= 5: raise DownloadError('Retry count must be between 0 and 5.')
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            self.db.executemany('UPDATE settings SET value=? WHERE key=?', [(global_limit,'global_limit'), (max_retries,'max_retries')]); self.db.commit()
+            self.global_limiter.set_rate(global_limit); self.max_retries = max_retries
+            # Disabling or reducing retries cancels automatic attempts beyond the new budget.
+            for row in list(self.db.execute("SELECT id,retry_count FROM downloads WHERE state IN ('retry_wait','queued')")):
+                if row['retry_count'] > max_retries:
+                    self.retry_deadlines.pop(row['id'],None)
+                    self._set(row['id'],state='error',retry_at=None,error='Automatic retry disabled or retry budget reduced.')
+
+    def set_queue(self, id, queue_name, priority):
+        queue_name = queue_name.strip()
+        if len(queue_name) > 40 or any(ord(c)<32 for c in queue_name): raise DownloadError('Queue name must be 40 characters or fewer, without control characters.')
+        if type(priority) is not int or priority not in (-1,0,1): raise DownloadError('Choose low, normal, or high priority.')
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            self._get(id)
+            self._set(id,queue_name=queue_name,priority=priority)
+            self._dispatch()
+
+    def group_action(self, queue_name, action):
+        """Act on a snapshot of an exact group, never the filtered UI subset.
+
+        Pause cancels active one-time windows. Resume only idle paused rows with
+        a known source and no pending schedule or destructive single-mode restart.
+        Other states remain unchanged and are counted for review.
+        """
+        if type(queue_name) is not str or action not in ('pause', 'resume'):
+            raise DownloadError('Select an exact group and a valid action.')
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            rows = list(self.db.execute('SELECT * FROM downloads WHERE queue_name=? ORDER BY priority DESC, created, id', (queue_name,)))
+            result = dict(total=len(rows), changed=0, skipped=0, needs_link=0, needs_review=0, schedules_cancelled=0)
+            for row in rows:
+                id, state = row['id'], row['state']
+                if action == 'pause':
+                    if state in ('queued','scheduled','retry_wait','probing','downloading'):
+                        self.pause(id)
+                        result['changed'] += 1
+                        result['schedules_cancelled'] += int(row['scheduled_at'] is not None)
+                    else:
+                        result['skipped'] += 1
+                else:
+                    if state == 'needs_link' or (state == 'paused' and id not in self.urls):
+                        result['needs_link'] += 1
+                    elif state == 'error' or (state == 'paused' and (row['scheduled_at'] is not None or (row['mode'] == 'single' and row['downloaded']))):
+                        result['needs_review'] += 1
+                    elif state == 'paused' and id not in self.workers:
+                        self.retry_deadlines.pop(id,None)
+                        self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+                        result['changed'] += 1
+                    else:
+                        result['skipped'] += 1
+            # All candidates are queued before dispatch so normal priority applies.
+            if action == 'resume': self._dispatch()
+            return result
+
+    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True):
+        url = validate_url(url)
+        if not 1 <= int(connections) <= 16: raise DownloadError('Connections must be between 1 and 16.')
+        if not 0 <= int(speed_limit) <= 2**40: raise DownloadError('Speed limit must be between 0 and 1 TiB/s.')
+        target = Path(target).expanduser().absolute()
+        if not target.name or target.name in ('.','..') or not target.parent.is_dir():
+            raise DownloadError('Choose an existing destination folder and file name.')
+        if target.name != suggested_name('https://local/' + urllib.parse.quote(target.name, safe='')):
+            raise DownloadError('Choose a safe, cross-platform filename (maximum 160 characters).')
+        target = target.parent.resolve() / target.name
+        if os.path.lexists(target): raise DownloadError('Destination already exists; choose another filename.')
+        expected_hash = valid_hash(expected_hash)
+        id = uuid.uuid4().hex; now = time.time()
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            try:
+                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now))
+                self.db.commit()
+            except sqlite3.IntegrityError:
+                self.db.rollback(); raise DownloadError('Destination reserved by another download.') from None
+            self.urls[id] = url
+            self._dispatch()
+        return id
+
+    def has_source(self, id):
+        with self.lock: return id in self.urls
+
+    def schedule(self, id, start, end=None, new_url=None):
+        """Schedule an idle task once. Explicit user action required after restart."""
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            row = self._get(id)
+            if id in self.workers or row['state'] not in ('paused','queued','scheduled','error','needs_link','retry_wait'):
+                raise DownloadError('Pause an unfinished task before scheduling it.')
+            validate_window(start,end,time.time())
+            url = validate_url(new_url) if new_url is not None else self.urls.get(id)
+            if not url: raise DownloadError('Re-enter the source URL before scheduling.')
+            self.urls[id] = url
+            self.retry_deadlines.pop(id,None)
+            self._set(id,state='scheduled',scheduled_at=start,stop_at=end,error=None,origin=public_url(url),retry_count=0,retry_at=None)
+
+    def cancel_schedule(self, id):
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            row=self._get(id)
+            if id in self.workers or row['state'] not in ('scheduled','queued','paused','needs_link','error','retry_wait') or row['scheduled_at'] is None:
+                raise DownloadError('No idle schedule to cancel.')
+            self.retry_deadlines.pop(id,None)
+            self._set(id,state='paused' if row['state'] in ('scheduled','queued','retry_wait') else row['state'],scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+
+    def _schedule_loop(self):
+        while not self._scheduler_stop.wait(.2):
+            with self.lock:
+                if self.closed: return
+                self._tick_schedule(time.time())
+
+    def _tick_schedule(self, now):
+        # Called with engine lock; expire queued windows before dispatching anything.
+        if self.closed: return
+        rows = list(self.db.execute("SELECT * FROM downloads WHERE scheduled_at IS NOT NULL AND state IN ('scheduled','queued','probing','downloading','pausing','retry_wait')"))
+        for row in rows:
+            id = row['id']; st = row['state']; end = row['stop_at']
+            if end is not None and now >= end:
+                if st in ('scheduled','queued','retry_wait'):
+                    self.retry_deadlines.pop(id,None)
+                    self._set(id,state='paused',scheduled_at=None,stop_at=None,retry_at=None,error='Scheduled window ended before transfer started.')
+                elif st in ('probing','downloading') and id in self.stops:
+                    self._set(id,state='pausing',scheduled_at=None,stop_at=None,error=None)
+                    self.stops[id].set()
+            elif st == 'scheduled' and now >= row['scheduled_at']:
+                if id not in self.urls:
+                    self._set(id,state='needs_link',error='Re-enter URL and confirm a new schedule.')
+                else:
+                    self._set(id,state='queued',error=None)
+        # Retry deadlines use monotonic time so wall-clock adjustments do not bypass backoff.
+        monotonic_now = time.monotonic()
+        for id,deadline in list(self.retry_deadlines.items()):
+            if id not in self.workers and monotonic_now >= deadline:
+                self.retry_deadlines.pop(id,None)
+                if self._get(id)['state']=='retry_wait': self._set(id,state='queued',retry_at=None,error=None)
+        self.host_cooldown = {k:v for k,v in self.host_cooldown.items() if v > monotonic_now}
+        self._dispatch()
+
+    def _dispatch(self):
+        # Caller holds lock. Global cap; at most one active task per host.
+        if self.closed: return
+        used = {urllib.parse.urlsplit(self.urls[i]).hostname for i in self.workers if i in self.urls}
+        rows = list(self.db.execute("SELECT id,scheduled_at,stop_at FROM downloads WHERE state='queued' ORDER BY priority DESC, created, id"))
+        for row in rows:
+            if len(self.workers) >= self.max_active: break
+            id = row['id']
+            if id in self.workers: continue
+            now = time.time()
+            if row['scheduled_at'] is not None and now < row['scheduled_at']: continue
+            if row['stop_at'] is not None and now >= row['stop_at']:
+                self._set(id,state='paused',scheduled_at=None,stop_at=None,error='Scheduled window ended before transfer started.'); continue
+            url = self.urls.get(id)
+            if not url:
+                self._set(id, state='needs_link', error='Enter the source URL.'); continue
+            host = urllib.parse.urlsplit(url).hostname
+            if host in used or self.host_cooldown.get(host,0)>time.monotonic(): continue
+            used.add(host)
+            event = threading.Event(); self.stops[id] = event
+            self._set(id,state='probing',error=None)
+            worker = threading.Thread(target=self._run, args=(id,url,event), name='flowdown-'+id[:8], daemon=False)
+            self.workers[id] = worker; worker.start()
+
+    def pause(self, id):
+        with self.lock:
+            row = self._get(id)
+            if row['state'] in ('queued','scheduled','retry_wait'):
+                self.retry_deadlines.pop(id,None)
+                self._set(id,state='paused',scheduled_at=None,stop_at=None,error=None,retry_at=None,retry_count=0); return
+            if id in self.workers and row['state'] != 'verifying':
+                self._set(id,state='pausing',scheduled_at=None,stop_at=None); self.stops[id].set()
+            elif row['state'] == 'verifying': raise DownloadError('Final verification is in progress.')
+
+    def resume(self, id, new_url=None):
+        with self.lock:
+            if self.closed: raise DownloadError('VietFetch is closing.')
+            row = self._get(id)
+            if id in self.workers or row['state'] == 'completed': raise DownloadError('Task cannot be resumed now.')
+            if new_url is not None: self.urls[id] = validate_url(new_url)
+            if id not in self.urls:
+                self._set(id,state='needs_link',error='Re-enter the source URL.'); return
+            self.retry_deadlines.pop(id,None)
+            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+            self._dispatch()
+
+    def _workdir(self, row):
+        return Path(row['target']).parent / ('.flowdown-' + row['id'])
+
+    def remove(self, id):
+        # Remove metadata and only FlowDown-owned partials. Never final file.
+        with self.lock:
+            if id in self.workers: raise DownloadError('Pause the task before removing it.')
+            row = self._get(id)
+            work = self._workdir(row)
+            if work.is_symlink(): raise DownloadError('Unexpected partial directory; remove manually.')
+            if work.exists(): shutil.rmtree(work)
+            self.db.execute('DELETE FROM downloads WHERE id=?',(id,)); self.db.commit()
+            self.urls.pop(id,None); self.progress.pop(id,None); self.retry_deadlines.pop(id,None)
+
+    def _update_progress(self, id, downloaded, total, started, initial):
+        with self.lock:
+            elapsed = max(time.monotonic()-started, 0.1)
+            self.progress[id] = {'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
+
+    def _run(self, id, url, stop):
+        row = self._get(id); work = self._workdir(row)
+        try:
+            self._download(id, row, url, stop, work)
+        except Paused:
+            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None)
+        except TransientError as e:
+            with self.lock:
+                current = self._get(id)
+                delay = max(2**current['retry_count'], e.retry_after)
+                if e.status in (429,503) or e.retry_after:
+                    host = urllib.parse.urlsplit(url).hostname
+                    self.host_cooldown[host] = max(self.host_cooldown.get(host,0),time.monotonic()+delay)
+                if stop.is_set() or self.closed or (current['stop_at'] is not None and time.time()+delay >= current['stop_at']):
+                    self._set(id,state='paused',error='Retry cancelled or outside scheduled window.',scheduled_at=None,stop_at=None,retry_at=None)
+                elif current['retry_count'] < self.max_retries and delay <= 300:
+                    self.retry_deadlines[id] = time.monotonic()+delay
+                    self._set(id,state='retry_wait',retry_count=current['retry_count']+1,retry_at=time.time()+delay,error=str(e))
+                else:
+                    self._set(id,state='error',retry_at=None,error=str(e)+' Retry budget exhausted or server requested a long delay.')
+        except NeedsLink as e:
+            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None) if stop.is_set() else self._set(id,state='needs_link',error=str(e),retry_at=None)
+        except DownloadError as e:
+            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None) if stop.is_set() else self._set(id,state='error',error=str(e),retry_at=None)
+        except OSError as e:
+            self._set(id,state='error',error=disk_error(e))
+        except (http.client.HTTPException, sqlite3.Error):
+            self._set(id,state='error',error='I/O failure or interrupted transfer; partial data retained.')
+        except Exception:
+            self._set(id,state='error',error='Unexpected engine error; partial data retained.')
+        finally:
+            with self.lock:
+                p = self.progress.pop(id,None)
+                if p and self._get(id)['state'] != 'completed': self._set(id,downloaded=int(p['downloaded']))
+                self.workers.pop(id,None); self.stops.pop(id,None)
+                if self._get(id)['state'] == 'completed': self.urls.pop(id,None)
+                self._dispatch()
+
+    def _download(self,id,row,url,stop,work):
+        target = Path(row['target'])
+        if os.path.lexists(target): raise DownloadError('Destination exists; no overwrite performed.')
+        if stop.is_set(): raise Paused()
+        info = probe(url)
+        if stop.is_set(): raise Paused()
+        if work.is_symlink(): raise DownloadError('Unsafe partial directory.')
+        work.mkdir(exist_ok=True)
+        mode = 'ranged' if info.ranged and info.total else 'single'
+        if row['mode'] == 'ranged':
+            if mode != 'ranged' or info.etag != row['etag'] or info.total != row['total'] or (info.identity != row['resource_key'] and not row['expected_hash']):
+                raise DownloadError('Remote identity changed or cannot be verified. Original partials preserved; use original link or create a new task.')
+            ranges = json.loads(row['ranges'])
+        elif mode == 'ranged':
+            ranges = split_ranges(info.total, row['connections'])
+        else: ranges = []
+        if stop.is_set(): raise Paused()
+        self._set(id,state='downloading',total=info.total,etag=info.etag,resource_key=info.identity,mode=mode,ranges=json.dumps(ranges),error=None,downloaded=0,publish_hash=None,publish_size=None)
+        started = time.monotonic(); limiter = Limiter(row['speed_limit']); counts = {}; hashes = {}; plock = threading.Lock()
+        if mode == 'ranged':
+            for a,b in ranges:
+                f = work/f'{a}-{b}.part'
+                counts[a],hashes[a] = restore_part(f,b-a+1)
+            initial = sum(counts.values())
+            # Reserve for remaining segments and full merged file.
+            require_space(target.parent, 2*info.total-initial)
+            self._update_progress(id,initial,info.total,started,initial)
+            abort = threading.Event()
+            def transfer_segment(a,b):
+                f = work/f'{a}-{b}.part'; n = counts[a]; digest = hashes[a]; committed = n
+                if n == b-a+1: return
+                if stop.is_set(): raise Paused()
+                if abort.is_set(): raise SegmentAborted('Other segment failed.')
+                with open_http(url, {'Range':f'bytes={a+n}-{b}','If-Range':info.etag}) as r:
+                    if r.status != 206 or parse_range(r.headers) != (a+n,b,info.total) or strong_etag(r.headers) != info.etag or resource_key(r.geturl()) != info.identity:
+                        raise DownloadError('Server returned a different or invalid range; partials retained.')
+                    if content_length(r.headers) not in (None,b-a+1-n): raise DownloadError('Range length mismatch.')
+                    with f.open('ab') as out:
+                        try:
+                            while n < b-a+1:
+                                if stop.is_set(): raise Paused()
+                                if abort.is_set(): raise SegmentAborted('Other segment failed.')
+                                buf = read_http(r,min(CHUNK,b-a+1-n))
+                                if not buf: raise TransientError('Incomplete range response.')
+                                limiter.wait(len(buf),stop,abort)
+                                self.global_limiter.wait(len(buf),stop,abort)
+                                out.write(buf); digest.update(buf); n += len(buf)
+                                if n-committed >= 1024*1024 and n < b-a+1:
+                                    checkpoint(f,out,n,digest); committed = n
+                                with plock:
+                                    counts[a] = n
+                                    self._update_progress(id,sum(counts.values()),info.total,started,initial)
+                            if read_http(r,1):
+                                # Preserve only the previously committed prefix.
+                                out.truncate(committed); out.flush(); os.fsync(out.fileno())
+                                raise DownloadError('Oversized range response.')
+                        except BaseException:
+                            # If the final boundary was reached but not validated, leave the prior checkpoint.
+                            if n < b-a+1: checkpoint(f,out,n,digest)
+                            raise
+                        else:
+                            checkpoint(f,out,n,digest)
+            def segment(a,b):
+                try:
+                    return transfer_segment(a,b)
+                except SegmentAborted:
+                    raise
+                except Exception as e:
+                    abort.set()
+                    # Even if another segment reports a permanent error, retain a throttle signal.
+                    if isinstance(e, TransientError) and (e.status in (429,503) or e.retry_after):
+                        with self.lock:
+                            host = urllib.parse.urlsplit(url).hostname
+                            delay = max(2**row['retry_count'],e.retry_after)
+                            self.host_cooldown[host] = max(self.host_cooldown.get(host,0),time.monotonic()+delay)
+                    raise
+            with cf.ThreadPoolExecutor(max_workers=max(1,min(len(ranges),row['connections']//(2**row['retry_count'])))) as pool:
+                futures = [pool.submit(segment,a,b) for a,b in ranges]
+                error = None
+                for future in cf.as_completed(futures):
+                    try: future.result()
+                    except SegmentAborted:
+                        continue
+                    except Exception as e:
+                        if error is None: error = e
+                        elif isinstance(e, TransientError) and isinstance(error, TransientError) and e.retry_after > error.retry_after: error = e
+                        elif isinstance(error, TransientError) and isinstance(e, (DownloadError,OSError)) and not isinstance(e, TransientError): error = e
+                        abort.set()
+                if stop.is_set(): raise Paused()
+                if error: raise error
+            parts = [work/f'{a}-{b}.part' for a,b in ranges]
+        else:
+            # No validated range support: restart from byte zero, never append.
+            f = work/'single.part'
+            if f.is_symlink(): raise DownloadError('Unsafe partial file.')
+            if info.total is not None: require_space(target.parent, 2*info.total)
+            with open_http(url) as r:
+                if r.status != 200: raise DownloadError('Unexpected single-stream response.')
+                total = content_length(r.headers)
+                if info.total is not None and total != info.total: raise DownloadError('File size changed during probe.')
+                if resource_key(r.geturl()) != info.identity or (info.etag and strong_etag(r.headers) != info.etag): raise DownloadError('File identity changed during probe.')
+                n = 0
+                with f.open('wb') as out:
+                    try:
+                        while True:
+                            if stop.is_set(): raise Paused()
+                            buf = read_http(r,CHUNK)
+                            if not buf: break
+                            limiter.wait(len(buf),stop)
+                            self.global_limiter.wait(len(buf),stop)
+                            out.write(buf); n += len(buf)
+                            self._update_progress(id,n,total,started,0)
+                    finally:
+                        out.flush(); os.fsync(out.fileno())
+                if total is not None and n != total: raise TransientError('Incomplete file response.')
+                info = Probe(total,info.etag,False,info.identity)
+            parts = [f]
+        # Transition under the same lock used by pause, preventing finalization after a successful pause request.
+        with self.lock:
+            if stop.is_set() or (row['stop_at'] is not None and time.time() >= row['stop_at']): raise Paused()
+            self._set(id,state='verifying')
+        merged = work/'final.tmp'
+        if merged.is_symlink(): raise DownloadError('Unsafe staging path.')
+        # Never truncate a stage that might still be hard-linked to a previously
+        # published file. Unlink our own directory entry, then create exclusively.
+        if merged.exists():
+            if not stat.S_ISREG(merged.stat().st_mode): raise DownloadError('Unsafe staging path.')
+            merged.unlink()
+        require_space(target.parent, sum(part.stat().st_size for part in parts))
+        sha = hashlib.sha256(); size = 0
+        with merged.open('xb') as out:
+            for part in parts:
+                with part.open('rb') as inp:
+                    while buf := inp.read(CHUNK):
+                        sha.update(buf); out.write(buf); size += len(buf)
+            out.flush(); os.fsync(out.fileno())
+        digest = sha.hexdigest()
+        if info.total is not None and size != info.total: raise DownloadError('Final file length mismatch.')
+        if row['expected_hash'] and digest != row['expected_hash']: raise DownloadError('SHA-256 mismatch. File not published.')
+        # Commit the verified identity before publishing. A crash after linking
+        # but before setting completed can now be reconciled on next startup.
+        self._set(id, publish_hash=digest, publish_size=size)
+        # Hard link atomically creates a destination only if absent. No unsafe overwrite fallback.
+        try: os.link(merged,target)
+        except FileExistsError: raise DownloadError('Destination appeared during transfer; original file untouched.') from None
+        except OSError as e:
+            if e.errno in (errno.ENOSPC, getattr(errno,'EDQUOT',-1), errno.EACCES, errno.EPERM, errno.EROFS): raise DownloadError(disk_error(e)) from None
+            raise DownloadError('Filesystem cannot safely publish via hard link; partials retained.') from None
+        if os.name != 'nt':
+            try:
+                fd = os.open(target.parent,os.O_RDONLY)
+                try: os.fsync(fd)
+                finally: os.close(fd)
+            except OSError: pass
+        self._set(id,state='completed',downloaded=size,total=info.total if info.total is not None else size,actual_hash=digest,error=None,scheduled_at=None,stop_at=None,retry_at=None,publish_hash=None,publish_size=None)
+        try: shutil.rmtree(work)
+        except OSError: pass
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._scheduler_stop.set()
+            for id,stop in self.stops.items(): stop.set()
+            workers = list(self.workers.values())
+        self._scheduler.join()
+        for worker in workers: worker.join()
+        with self.lock:
+            self.db.close(); self._lockfile.close()

@@ -1,0 +1,32 @@
+"""Build an unsigned preview on the target OS (requires PyInstaller)."""
+import subprocess, sys, shutil, json, platform, uuid
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+ASSETS=ROOT/'flowdown/assets'
+if sys.platform not in ('win32','darwin'):
+    raise SystemExit('Build this preview on the target Windows or macOS system.')
+if (ROOT/'dist').exists():
+    raise SystemExit('Move the existing dist directory out of the project before a clean build.')
+icon = ASSETS/'VietFetch.ico' if sys.platform == 'win32' else ROOT/'branding/icons/icon-1024.png'
+cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
+if sys.platform=='darwin': cmd+=['--osx-bundle-identifier','com.vietfetch.downloadmanager']
+subprocess.run(cmd+[str(ROOT/'launch.py')],cwd=ROOT,check=True)
+# Keep native messaging stdout binary and separate from the windowed app.
+subprocess.run([sys.executable,'-m','PyInstaller','--noconfirm','--clean','--console','--onedir','--name','VietFetchHost',str(ROOT/'launch_host.py')],cwd=ROOT,check=True)
+
+# Ship the exact extension source and registration instructions with the preview.
+# The registration script remains an explicit Python-based per-user action.
+integration=ROOT/'dist'/'browser-integration'
+if integration.exists(): shutil.rmtree(integration)
+shutil.copytree(ROOT/'browser',integration/'browser',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+shutil.copytree(ROOT/'flowdown',integration/'flowdown',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+(integration/'tools').mkdir(); shutil.copy2(ROOT/'tools/register_browser.py',integration/'tools/register_browser.py')
+shutil.copy2(ROOT/'launch_host.py',integration/'launch_host.py')
+shutil.copy2(ROOT/'docs/BROWSER_SETUP.md',integration/'BROWSER_SETUP.md')
+shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md')
+
+# A fresh build ID links binary smoke and packaging.
+(ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
+    'build_id': uuid.uuid4().hex, 'platform': sys.platform,
+    'architecture': platform.machine(), 'version': '0.8.0',
+},indent=2)+'\n',encoding='utf-8')

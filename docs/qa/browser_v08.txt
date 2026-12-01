@@ -1,0 +1,22 @@
+test_descriptor_permissions (test_browser.BridgeTests.test_descriptor_permissions) ... ok
+test_disable_discards_pending_and_rotates (test_browser.BridgeTests.test_disable_discards_pending_and_rotates) ... ok
+test_full_queue_backpressure (test_browser.BridgeTests.test_full_queue_backpressure) ... ok
+test_malformed_ipc_does_not_kill_service (test_browser.BridgeTests.test_malformed_ipc_does_not_kill_service) ... ok
+test_ready_and_offer_no_disk_url (test_browser.BridgeTests.test_ready_and_offer_no_disk_url) ... ok
+test_real_native_stdio_process (test_browser.BridgeTests.test_real_native_stdio_process) ... ok
+test_wrong_token_never_enqueues (test_browser.BridgeTests.test_wrong_token_never_enqueues) ... ok
+test_partial_header_and_body_do_not_block_next_client (test_browser.DeadlineTests.test_partial_header_and_body_do_not_block_next_client) ... ok
+test_reject_extended_and_oversize_frames (test_browser.DeadlineTests.test_reject_extended_and_oversize_frames) ... ok
+test_duplicate_and_deep_json (test_browser.ProtocolTests.test_duplicate_and_deep_json) ... ok
+test_frame_unicode_bytes (test_browser.ProtocolTests.test_frame_unicode_bytes) ... ok
+test_malformed_frames (test_browser.ProtocolTests.test_malformed_frames) ... ok
+test_schema_and_url_validation (test_browser.ProtocolTests.test_schema_and_url_validation) ... ok
+test_allowlist_and_paths (test_browser.RegistrationTests.test_allowlist_and_paths) ... ok
+test_conflicting_registration (test_browser.RegistrationTests.test_conflicting_registration) ... ok
+test_exact_browser_permissions (test_browser.RegistrationTests.test_exact_browser_permissions) ... ok
+test_isolated_registration_preview_apply_remove (test_browser.RegistrationTests.test_isolated_registration_preview_apply_remove) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 8.076s
+
+OK

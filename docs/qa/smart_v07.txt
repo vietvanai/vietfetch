@@ -1,0 +1,24 @@
+test_budget_exhausted (test_smart.SmartTests.test_budget_exhausted) ... ok
+test_change_global_limit_releases_waiters (test_smart.SmartTests.test_change_global_limit_releases_waiters) ... ok
+test_disable_pending_retry (test_smart.SmartTests.test_disable_pending_retry) ... ok
+test_disable_retry (test_smart.SmartTests.test_disable_retry) ... ok
+test_global_limit_across_two_hosts (test_smart.SmartTests.test_global_limit_across_two_hosts) ... ok
+test_invalid_settings_no_partial_update (test_smart.SmartTests.test_invalid_settings_no_partial_update) ... ok
+test_long_retry_after_no_auto_retry (test_smart.SmartTests.test_long_retry_after_no_auto_retry) ... ok
+test_partial_retry_uses_checkpoint (test_smart.SmartTests.test_partial_retry_uses_checkpoint) ... ok
+test_pause_retry (test_smart.SmartTests.test_pause_retry) ... ok
+test_pause_while_global_limited (test_smart.SmartTests.test_pause_while_global_limited) ... ok
+test_permanent_error_no_retry (test_smart.SmartTests.test_permanent_error_no_retry) ... ok
+test_priority_without_preemption (test_smart.SmartTests.test_priority_without_preemption) ... ok
+test_restart_retry_needs_link (test_smart.SmartTests.test_restart_retry_needs_link) ... ok
+test_retry_after_parser (test_smart.SmartTests.test_retry_after_parser) ... ok
+test_retry_after_respected_and_completes (test_smart.SmartTests.test_retry_after_respected_and_completes) ... ok
+test_retry_window_no_late_transfer (test_smart.SmartTests.test_retry_window_no_late_transfer) ... ok
+test_same_host_cooldown (test_smart.SmartTests.test_same_host_cooldown) ... ok
+test_settings_and_queue_survive_restart (test_smart.SmartTests.test_settings_and_queue_survive_restart) ... ok
+test_v04_migration (test_smart.SmartTests.test_v04_migration) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 31.041s
+
+OK

@@ -1,0 +1,25 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="VietFetch Preview" Manufacturer="VietFetch"
+           Version="$(Version)" UpgradeCode="4D716922-D189-454C-83C9-B419B10476A5" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of VietFetch is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="VietFetchIcon" SourceFile="!(bindpath.brand)\VietFetch.ico" />
+    <Property Id="ARPPRODUCTICON" Value="VietFetchIcon" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="VietFetch">
+        <Files Include="!(bindpath.payload)\**">
+          <Exclude Files="!(bindpath.payload)\VietFetch\VietFetch.exe" />
+        </Files>
+        <Directory Id="AppDirectory" Name="VietFetch">
+          <Component>
+            <File Id="VietFetchExe" Source="!(bindpath.payload)\VietFetch\VietFetch.exe" KeyPath="yes">
+              <Shortcut Id="StartVietFetch" Directory="ProgramMenuFolder" Name="VietFetch Preview"
+                        WorkingDirectory="AppDirectory" Advertise="yes" Icon="VietFetchIcon" />
+            </File>
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+  </Package>
+</Wix>

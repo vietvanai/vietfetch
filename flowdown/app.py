@@ -1,0 +1,434 @@
+"""VietFetch desktop preview with a real HTTP engine (Tkinter)."""
+from __future__ import annotations
+import argparse
+import os
+import platform
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
+from pathlib import Path
+from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
+from .batch import preview_batch
+from .schedule import parse_time, format_time, suggested_start
+from datetime import datetime
+
+PALETTES={
+ 'light':dict(bg='#F7F9FA',side='#EDF3F3',panel='#FFFFFF',text='#17292C',muted='#52676A',line='#DCE5E6',primary='#087B72',on='#FFFFFF',selected='#D1EFEB',danger='#A13232'),
+ 'dark':dict(bg='#111A1C',side='#172326',panel='#1B292C',text='#E6EFEF',muted='#A8BCBD',line='#334548',primary='#66D5C4',on='#102523',selected='#284A49',danger='#FFB6B6')}
+WORDS={
+ 'vi':{'library':'THƯ VIỆN','all':'Tất cả','active':'Đang hoạt động','queued':'Đang chờ','paused':'Tạm dừng','completed':'Hoàn tất','attention':'Cần xử lý','downloads':'Lượt tải','new':'Thêm URL','batch':'Tải hàng loạt','search':'Tìm tên file','file':'Tên file','status':'Trạng thái','progress':'Tiến độ','size':'Dung lượng','speed':'Tốc độ','eta':'Còn lại','details':'CHI TIẾT','none':'Chọn một lượt tải để xem chi tiết.','pause':'Tạm dừng','resume':'Tiếp tục / Thử lại','refresh':'Nhập lại URL','folder':'Mở thư mục','remove':'Xóa bản ghi','theme':'Đổi giao diện','language':'English','ready':'Sẵn sàng tải file thật qua HTTP(S).','destination':'Nơi lưu','checksum':'SHA-256 kỳ vọng (tùy chọn)','connections':'Số kết nối (1–16)','limit':'Giới hạn KiB/s (0 = không giới hạn)','start':'Thêm và tải','queue':'Chỉ thêm','cancel':'Hủy','browse':'Chọn…','url':'URL nguồn','preview':'Xem trước','confirm':'Xác nhận tải','batch_hint':'Mỗi dòng một URL; hỗ trợ mẫu file[01-10].zip (tối đa 100 URL).','verify':'Xác minh','probe':'Đang kiểm tra','downloading':'Đang tải','pausing':'Đang tạm dừng','verifying':'Đang xác minh','needs_link':'Cần nhập URL','error':'Lỗi','mode':'Chế độ tải','source':'Nguồn','reason':'Thông tin','hash':'SHA-256 đã tính','no_hash':'Chưa có','empty':'Chưa có lượt tải. Nhấn Thêm URL để bắt đầu.','close':'Đóng','note':'Bản thử nghiệm 0.8 · local-first','remove_note':'Xóa bản ghi và dữ liệu tải dở của VietFetch? File đã hoàn tất sẽ không bị xóa.','link_note':'Nhập URL nguồn của cùng một tài nguyên. URL thay đổi cần SHA-256 kỳ vọng đã khai báo nếu tiếp tục tải phân đoạn.','single_note':'Máy chủ không có range đáng tin cậy: tiếp tục sẽ tải lại từ đầu.','done':'Hoàn tất','unknown':'Không rõ','unlimited':'Không giới hạn'},
+ 'en':{'library':'LIBRARY','all':'All downloads','active':'Active','queued':'Queued','paused':'Paused','completed':'Completed','attention':'Needs attention','downloads':'Downloads','new':'Add URL','batch':'Batch download','search':'Search file names','file':'File name','status':'Status','progress':'Progress','size':'Size','speed':'Speed','eta':'ETA','details':'DETAILS','none':'Select a download to inspect details.','pause':'Pause','resume':'Resume / Retry','refresh':'Re-enter URL','folder':'Show folder','remove':'Remove record','theme':'Toggle theme','language':'Tiếng Việt','ready':'Ready for real HTTP(S) downloads.','destination':'Destination','checksum':'Expected SHA-256 (optional)','connections':'Connections (1–16)','limit':'Limit KiB/s (0 = unlimited)','start':'Add and download','queue':'Add only','cancel':'Cancel','browse':'Browse…','url':'Source URL','preview':'Preview','confirm':'Confirm downloads','batch_hint':'One URL per line; file[01-10].zip supported (max 100 URLs).','verify':'Verification','probe':'Probing','downloading':'Downloading','pausing':'Pausing','verifying':'Verifying','needs_link':'Link required','error':'Error','mode':'Download mode','source':'Source','reason':'Information','hash':'Calculated SHA-256','no_hash':'Not available','empty':'No downloads yet. Select Add URL to get started.','close':'Close','note':'Preview 0.8 · local-first','remove_note':'Remove this record and VietFetch partial data? Completed files will not be deleted.','link_note':'Enter a URL for the same resource. A changed URL requires a previously supplied expected SHA-256 for segmented resume.','single_note':'No reliable range support: resume restarts from byte zero.','done':'Completed','unknown':'Unknown','unlimited':'Unlimited'}}
+
+WORDS['vi'].update({'scheduled':'Đã hẹn giờ','schedule':'Hẹn giờ','schedule_title':'Hẹn giờ tải xuống','schedule_start':'Bắt đầu lúc','schedule_stop':'Dừng lúc (tùy chọn)','schedule_hint':'Lịch một lần, chỉ hoạt động khi VietFetch đang mở. Giữ múi giờ ở cuối thời gian, ví dụ +07:00. Khi đóng ứng dụng, cần xác nhận lại URL và lịch.','schedule_save':'Lưu lịch','schedule_cancel':'Hủy lịch','schedule_manual':'Tiếp tục ngay sẽ hủy lịch đang đặt. Bạn có muốn tiếp tục?','schedule_link':'Nhập URL nguồn để xác nhận lại lịch.','schedule_tz':'Múi giờ hệ thống','schedule_window':'Khung giờ tải','schedule_verifying':'Nếu đang xác minh file lúc đến giờ dừng, quá trình xác minh sẽ hoàn tất.'})
+WORDS['en'].update({'scheduled':'Scheduled','schedule':'Schedule','schedule_title':'Schedule download','schedule_start':'Start at','schedule_stop':'Stop at (optional)','schedule_hint':'One-time schedule, only while VietFetch is open. Keep the time-zone offset, e.g. +07:00. After closing, re-confirm the URL and schedule.','schedule_save':'Save schedule','schedule_cancel':'Cancel schedule','schedule_manual':'Resume now cancels the schedule. Continue?','schedule_link':'Enter the source URL to re-confirm the schedule.','schedule_tz':'System time zone','schedule_window':'Download window','schedule_verifying':'If final verification is already running at the stop time, it is allowed to finish.'})
+
+WORDS['vi'].update({'settings':'Cài đặt tải','global_limit':'Tổng giới hạn (KiB/s)','retry_count':'Số lần tự thử lại (0–5)','settings_hint':'0 KiB/s = không giới hạn. Giới hạn áp dụng cho tổng dữ liệu ghi của mọi lượt tải. Retry chỉ áp dụng lỗi mạng / máy chủ tạm thời.','save':'Lưu','retry_wait':'Chờ thử lại','retry_next':'Thử lại dự kiến','queue_edit':'Nhóm / Ưu tiên','queue_name':'Tên nhóm (tùy chọn)','priority':'Độ ưu tiên','low':'Thấp','normal':'Bình thường','high':'Cao','all_groups':'Tất cả nhóm','ungrouped':'Chưa phân nhóm','queue_hint':'Ưu tiên áp dụng khi chọn lượt tải kế tiếp; không ngắt lượt đang chạy.','global_caption':'Tổng giới hạn','retries':'Đã thử lại'})
+WORDS['en'].update({'settings':'Download settings','global_limit':'Global limit (KiB/s)','retry_count':'Automatic retries (0–5)','settings_hint':'0 KiB/s = unlimited. Limit applies to aggregate payload writes. Retry only temporary network/server errors.','save':'Save','retry_wait':'Retry waiting','retry_next':'Next retry (estimated)','queue_edit':'Queue / Priority','queue_name':'Queue name (optional)','priority':'Priority','low':'Low','normal':'Normal','high':'High','all_groups':'All queues','ungrouped':'Ungrouped','queue_hint':'Priority selects the next waiting task; it never interrupts an active task.','global_caption':'Global limit','retries':'Retries'})
+
+WORDS['vi'].update({'browser':'Trình duyệt','browser_review':'Xác nhận URL từ trình duyệt','browser_hint':'Chỉ bật trong phiên hiện tại. Cài tiện ích và đăng ký native host theo README. URL được chuyển qua kết nối cục bộ; không thu thập cookie hoặc mật khẩu. Mọi lượt tải phải được xác nhận trong VietFetch.','browser_on':'Đang bật • Chờ URL được gửi chủ động','browser_off':'Đang tắt','browser_enable':'Bật tiếp nhận','browser_disable':'Tắt tiếp nhận','browser_failed':'Không thể mở kết nối cục bộ.','browser_confirm_hint':'URL từ trình duyệt. Hãy kiểm tra nguồn và chọn nơi lưu trước khi xác nhận.'})
+WORDS['en'].update({'browser':'Browser','browser_review':'Review browser link','browser_hint':'Enable for this session only. Install the extension and register its native host using the README. Links travel over local IPC; no cookies or passwords are collected. Confirm each download in VietFetch.','browser_on':'Enabled • Waiting for links you send','browser_off':'Disabled','browser_enable':'Enable handoff','browser_disable':'Disable handoff','browser_failed':'Could not open local connection.','browser_confirm_hint':'Link from browser. Check the source and choose a destination before confirming.'})
+
+WORDS['vi'].update({'category':'Loại file','all_types':'Mọi loại file','documents':'Tài liệu','images':'Hình ảnh','video':'Video','audio':'Âm thanh','archives':'File nén','applications':'Ứng dụng','other':'Khác','group_action':'Thao tác nhóm','group_pause':'Dừng cả nhóm','group_resume':'Tiếp tục nhóm','group_scope':'Áp dụng toàn bộ nhóm đã chọn, kể cả file đang bị ẩn bởi bộ lọc. Dừng nhóm sẽ hủy lịch một lần của các file bị dừng. Tiếp tục chỉ áp dụng file tạm dừng có URL hợp lệ trong phiên, không có lịch riêng; bỏ qua lỗi, file cần URL hoặc file tải đơn cần tải lại.','group_confirm':'Thực hiện thao tác trên nhóm này?','group_changed':'Đã gửi lệnh','group_skipped':'Bỏ qua','group_links':'Cần URL','group_review':'Cần xem lại','group_cancelled':'Lịch đã hủy','group_total':'Tổng số file'})
+WORDS['en'].update({'category':'File type','all_types':'All file types','documents':'Documents','images':'Images','video':'Video','audio':'Audio','archives':'Archives','applications':'Applications','other':'Other','group_action':'Group actions','group_pause':'Pause group','group_resume':'Resume group','group_scope':'Applies to the entire selected group, including filtered-out files. Pausing cancels one-time schedules for affected files. Resume only starts paused files with a known session URL and no pending schedule; skips errors, missing URLs and single-mode partial restarts.','group_confirm':'Apply this action to the entire group?','group_changed':'Commands issued','group_skipped':'Skipped','group_links':'Need URL','group_review':'Need review','group_cancelled':'Schedules cancelled','group_total':'Total files'})
+
+from .storage import app_data
+from .browser_bridge import BrowserBridge
+from .categories import CATEGORIES, category_for
+
+ASSETS=Path(__file__).resolve().parent/'assets'
+
+def human(n):
+    if n is None: return '—'
+    n=float(n)
+    for unit in ('B','KiB','MiB','GiB','TiB'):
+        if n<1024 or unit=='TiB': return f'{n:.0f} {unit}' if unit=='B' else f'{n:.1f} {unit}'
+        n/=1024
+
+def eta(seconds):
+    if seconds is None or seconds<0: return '—'
+    s=int(seconds); return f'{s//3600}:{s%3600//60:02}:{s%60:02}'
+
+class App:
+    def __init__(self,root,engine,lang='vi',theme='light'):
+        self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
+        self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title('VietFetch 0.8'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
+        self.root.protocol('WM_DELETE_WINDOW',self.close)
+        self.root.bind('<Destroy>', self._destroy_bridge, add='+')
+        self.window_icon=tk.PhotoImage(master=self.root,file=str(ASSETS/'icon-64.png'))
+        try:
+            self.root.iconphoto(True,self.window_icon)
+        except tk.TclError:
+            # Native bundle icon remains available on Tk builds without wm iconphoto.
+            pass
+        self.root.bind_all('<Control-n>',lambda e:self.add_dialog()); self.root.bind_all('<Command-n>',lambda e:self.add_dialog())
+        self.build(); self.root.after(150,self.poll)
+    def t(self,key): return WORDS[self.lang].get(key,key)
+    def status(self,state): return self.t('probe' if state=='probing' else state)
+    def build(self):
+        for child in self.root.winfo_children(): child.destroy()
+        c=self.c=PALETTES[self.theme]; self.root.configure(bg=c['bg'])
+        s=ttk.Style(self.root); s.theme_use('clam')
+        s.configure('.',font=('TkDefaultFont',10),background=c['bg'],foreground=c['text'])
+        s.configure('TFrame',background=c['bg']); s.configure('Panel.TFrame',background=c['panel']); s.configure('Side.TFrame',background=c['side'])
+        s.configure('TLabel',background=c['bg'],foreground=c['text']); s.configure('Muted.TLabel',foreground=c['muted']); s.configure('Panel.TLabel',background=c['panel']); s.configure('Side.TLabel',background=c['side']); s.configure('Heading.TLabel',font=('TkDefaultFont',19,'bold'))
+        s.configure('TButton',padding=(10,9),background=c['panel'],foreground=c['text'],bordercolor=c['line'],lightcolor=c['panel'],darkcolor=c['panel'])
+        s.map('TButton',background=[('active',c['selected']),('disabled',c['bg'])],foreground=[('disabled',c['muted'])])
+        s.configure('Primary.TButton',background=c['primary'],foreground=c['on'],bordercolor=c['primary'],lightcolor=c['primary'],darkcolor=c['primary'],font=('TkDefaultFont',10,'bold'))
+        s.map('Primary.TButton',background=[('active',c['primary'])],foreground=[('active',c['on']),('disabled',c['muted'])])
+        s.configure('Nav.TButton',padding=(8,5)); s.configure('Nav.Primary.TButton',padding=(8,5))
+        s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['text'],rowheight=38,borderwidth=0)
+        s.configure('Treeview.Heading',background=c['side'],foreground=c['text'],font=('TkDefaultFont',10,'bold'),padding=8)
+        s.map('Treeview',background=[('selected',c['selected'])],foreground=[('selected',c['text'])])
+        s.configure('TEntry',fieldbackground=c['panel'],foreground=c['text'],insertcolor=c['text'],padding=7)
+        s.configure('TCombobox',fieldbackground=c['panel'],foreground=c['text'],background=c['side'],arrowcolor=c['text'],padding=5)
+        s.map('TCombobox',fieldbackground=[('readonly',c['panel'])],foreground=[('readonly',c['text'])])
+        self.root.option_add('*TCombobox*Listbox.background',c['panel']); self.root.option_add('*TCombobox*Listbox.foreground',c['text']); self.root.option_add('*TCombobox*Listbox.selectBackground',c['selected']); self.root.option_add('*TCombobox*Listbox.selectForeground',c['text'])
+        s.configure('Vertical.TScrollbar',background=c['side'],troughcolor=c['panel'],bordercolor=c['line'],arrowcolor=c['muted'],lightcolor=c['side'],darkcolor=c['side']); s.configure('Horizontal.TScrollbar',background=c['side'],troughcolor=c['panel'],bordercolor=c['line'],arrowcolor=c['muted'],lightcolor=c['side'],darkcolor=c['side'])
+        s.configure('Horizontal.TProgressbar',background=c['primary'],troughcolor=c['line'],bordercolor=c['line'],lightcolor=c['primary'],darkcolor=c['primary'])
+        base=ttk.Frame(self.root); base.pack(fill='both',expand=True)
+        side=ttk.Frame(base,style='Side.TFrame',width=198,padding=(14,20)); side.pack(side='left',fill='y'); side.pack_propagate(False)
+        self.brand_image=tk.PhotoImage(master=self.root,file=str(ASSETS/f'lockup-{self.theme}.png'))
+        self.brand_label=ttk.Label(side,text='VietFetch',image=self.brand_image,style='Side.TLabel',compound='none')
+        self.brand_label.pack(anchor='w',pady=(0,3))
+        ttk.Label(side,text='DOWNLOAD MANAGER',style='Side.TLabel',font=('TkDefaultFont',8)).pack(anchor='w',pady=(0,18))
+        ttk.Label(side,text=self.t('library'),style='Side.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,10))
+        self.nav={}
+        for key in ('all','active','queued','scheduled','paused','completed','attention'):
+            b=ttk.Button(side,text=self.t(key),command=lambda k=key:self.set_filter(k)); b.pack(fill='x',pady=2); self.nav[key]=b
+        ttk.Frame(side,style='Side.TFrame').pack(fill='both',expand=True)
+        ttk.Button(side,text=self.t('settings'),style='Nav.TButton',command=self.settings_dialog).pack(fill='x',pady=2)
+        ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
+        self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
+        self.side_version=ttk.Label(side,text='v0.8.0 · PRE-ALPHA',style='Side.TLabel',font=('TkDefaultFont',8)); self.side_version.pack(anchor='w',pady=(8,0))
+        main=ttk.Frame(base,padding=(22,20,20,14)); main.pack(side='left',fill='both',expand=True)
+        top=ttk.Frame(main); top.pack(fill='x')
+        ttk.Label(top,text=self.t('downloads'),style='Heading.TLabel').pack(side='left')
+        ttk.Button(top,text='+ '+self.t('new'),style='Primary.TButton',command=self.add_dialog).pack(side='right')
+        ttk.Button(top,text=self.t('batch'),command=self.batch_dialog).pack(side='right',padx=7)
+        self.browser_button=ttk.Button(top,text=self.t('browser'),command=self.browser_dialog); self.browser_button.pack(side='right')
+        self.summary=ttk.Label(main,text='',style='Muted.TLabel'); self.summary.pack(anchor='w',pady=(8,18))
+        body=ttk.Frame(main); body.pack(fill='both',expand=True)
+        table=ttk.Frame(body); table.pack(side='left',fill='both',expand=True)
+        searchbar=ttk.Frame(table); searchbar.pack(fill='x',pady=(0,10)); ttk.Label(searchbar,text=self.t('search'),style='Muted.TLabel').pack(side='left',padx=(0,10)); entry=ttk.Entry(searchbar,textvariable=self.search); entry.pack(side='left',fill='x',expand=True); entry.bind('<KeyRelease>',lambda e:self.refresh())
+        groups=ttk.Frame(table); groups.pack(fill='x',pady=(0,8))
+        ttk.Label(groups,text=self.t('queue_name').split(' (')[0],style='Muted.TLabel').pack(side='left',padx=(0,10))
+        self.group_combo=ttk.Combobox(groups,state='readonly',width=20); self.group_combo.pack(side='left',fill='x',expand=True); self.group_combo.bind('<<ComboboxSelected>>',self.select_group)
+        self.group_action_button=ttk.Button(groups,text=self.t('group_action'),command=self.group_action_dialog); self.group_action_button.pack(side='right',padx=(6,0))
+        self.category_values=[None,*CATEGORIES]
+        self.category_combo=ttk.Combobox(searchbar,state='readonly',width=15,values=[self.t('all_types')]+[self.t(k) for k in CATEGORIES]); self.category_combo.pack(side='right',padx=(6,0)); self.category_combo.current(self.category_values.index(self.category_filter)); self.category_combo.bind('<<ComboboxSelected>>',self.select_category)
+
+        frame=ttk.Frame(table,style='Panel.TFrame'); self.table_frame=frame; frame.pack(fill='both',expand=True)
+        cols=('file','status','progress','size','speed','eta'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='browse',height=7)
+        for name,width,minw in zip(cols,[180,125,93,108,90,75],[105,96,83,100,75,70]):
+            self.tree.heading(name,text=self.t(name)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status') else 'e')
+        scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
+        self.tree.bind('<<TreeviewSelect>>',self.on_select)
+        self.empty=ttk.Label(table,text=self.t('empty'),style='Muted.TLabel',wraplength=450); self.empty.pack(anchor='w',pady=10)
+        actions=ttk.Frame(table); actions.pack(side='bottom',fill='x',pady=(6,0),before=frame)
+        self.buttons={}
+        for key,fn in [('pause',self.pause),('resume',self.resume),('refresh',self.refresh_link),('schedule',self.schedule_dialog),('folder',self.show_folder),('remove',self.remove)]:
+            b=ttk.Button(actions,text=self.t(key),command=fn); b.grid(row=len(self.buttons)//3,column=len(self.buttons)%3,sticky='ew',padx=(0,4),pady=(0,4)); self.buttons[key]=b
+        self.buttons['queue_edit']=ttk.Button(actions,text=self.t('queue_edit'),command=self.queue_dialog)
+        self.buttons['queue_edit'].grid(row=2,column=0,columnspan=3,sticky='ew',pady=(0,4))
+        for i in range(3): actions.columnconfigure(i,weight=1)
+        detail=ttk.Frame(body,style='Panel.TFrame',padding=16,width=255); detail.pack(side='right',fill='y',padx=(12,0),before=table); detail.pack_propagate(False); self.detail_panel=detail
+        ttk.Label(detail,text=self.t('details'),style='Panel.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,18))
+        self.detail_name=ttk.Label(detail,text=self.t('none'),style='Panel.TLabel',font=('TkDefaultFont',12,'bold'),wraplength=218); self.detail_name.pack(anchor='w')
+        self.bar=ttk.Progressbar(detail,mode='determinate',maximum=100); self.bar.pack(fill='x',pady=(16,10))
+        detail_body=ttk.Frame(detail,style='Panel.TFrame'); detail_body.pack(fill='both',expand=True)
+        self.detail=tk.Text(detail_body,wrap='word',height=12,borderwidth=0,highlightthickness=0,bg=c['panel'],fg=c['text'],font=('TkDefaultFont',10),state='disabled'); ds=ttk.Scrollbar(detail_body,orient='vertical',command=self.detail.yview); self.detail.configure(yscrollcommand=ds.set); ds.pack(side='right',fill='y'); self.detail.pack(side='left',fill='both',expand=True)
+        self.footer=ttk.Label(main,text=self.t('ready'),style='Muted.TLabel'); self.footer.pack(side='bottom',anchor='w',before=body); ttk.Separator(main).pack(side='bottom',fill='x',pady=(12,8),before=body)
+        self.refresh()
+    def select_group(self,event=None):
+        i=self.group_combo.current()
+        self.queue_filter=self.group_values[i] if 0 <= i < len(self.group_values) else None
+        self.refresh()
+    def select_category(self,event=None):
+        i=self.category_combo.current()
+        self.category_filter=self.category_values[i] if 0 <= i < len(self.category_values) else None
+        self.refresh()
+    def group_action_dialog(self):
+        if self.closing or self.queue_filter is None:return
+        group=self.queue_filter
+        w=self.dialog(self.t('group_action'),610,365); w.minsize(600,350)
+        f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
+        ttk.Label(f,text=group or self.t('ungrouped'),style='Heading.TLabel',wraplength=560).pack(anchor='w')
+        count=sum(r['queue_name']==group for r in self.engine.list())
+        ttk.Label(f,text=f"{self.t('group_total')}: {count}",style='Muted.TLabel').pack(anchor='w',pady=(6,12))
+        ttk.Label(f,text=self.t('group_scope'),wraplength=550).pack(anchor='w',fill='x')
+        result=ttk.Label(f,text='',wraplength=550); result.pack(anchor='w',pady=12)
+        def submit(action):
+            if not messagebox.askyesno('VietFetch',self.t('group_confirm'),parent=w):return
+            try:
+                r=self.engine.group_action(group,action); self.refresh()
+                result.config(text='  ·  '.join(f"{self.t(label)}: {r[key]}" for label,key in [('group_changed','changed'),('group_skipped','skipped'),('group_links','needs_link'),('group_review','needs_review'),('group_cancelled','schedules_cancelled')]))
+            except (DownloadError,OSError,ValueError) as e:result.config(text=str(e))
+        buttons=ttk.Frame(f); buttons.pack(side='bottom',fill='x')
+        ttk.Button(buttons,text=self.t('group_pause'),command=lambda:submit('pause')).pack(side='left')
+        ttk.Button(buttons,text=self.t('group_resume'),style='Primary.TButton',command=lambda:submit('resume')).pack(side='left',padx=6)
+        ttk.Button(buttons,text=self.t('close'),command=w.destroy).pack(side='right')
+
+    def state_matches(self,key,st):
+        return key=='all' or (key=='active' and st in ACTIVE and st!='queued') or (key=='attention' and st in ('error','needs_link')) or (key=='queued' and st=='retry_wait') or st==key
+    def set_filter(self,key): self.filter=key; self.refresh()
+    def toggle_theme(self): self.theme='dark' if self.theme=='light' else 'light'; self.build()
+    def toggle_language(self): self.lang='en' if self.lang=='vi' else 'vi'; self.build()
+    def matches(self,r):
+        st=r['state']; f=self.filter
+        return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and self.search.get().casefold() in r['name'].casefold()
+    def refresh(self):
+        rows=self.engine.list(); self.current={r['id']:r for r in rows}
+        self.group_values=[None,'']+sorted({r['queue_name'] for r in rows if r['queue_name']},key=str.casefold)
+        if self.queue_filter not in self.group_values: self.queue_filter=None
+        choices=[self.t('all_groups'),self.t('ungrouped')]+['# '+v for v in self.group_values[2:]]
+        if tuple(self.group_combo.cget('values')) != tuple(choices): self.group_combo.configure(values=choices)
+        if self.group_combo.current()!=self.group_values.index(self.queue_filter): self.group_combo.current(self.group_values.index(self.queue_filter))
+        self.group_action_button.configure(state='normal' if self.queue_filter is not None else 'disabled')
+        cap=self.engine.settings()['global_limit']
+        self.footer.config(text=f"{self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
+        self.summary.config(text=f"{len(rows)} {self.t('all')}   ·   {sum(r['state'] in ACTIVE and r['state']!='queued' for r in rows)} {self.t('active')}   ·   {sum(r['state']=='completed' for r in rows)} {self.t('completed')}")
+        for k,b in self.nav.items():
+            count=sum(self.state_matches(k,r['state']) for r in rows)
+            b.configure(text=f'{self.t(k)}  {count}',style='Nav.Primary.TButton' if k==self.filter else 'Nav.TButton')
+        visible=[r for r in rows if self.matches(r)]; existing=set(self.tree.get_children()); ids={r['id'] for r in visible}
+        for id in existing-ids: self.tree.delete(id)
+        for i,r in enumerate(visible):
+            total=r['total']; n=r['downloaded']; speed=r.get('speed',0) if r['state']=='downloading' else 0
+            pct='100%' if r['state']=='completed' else f'{min(100,n*100/total):.1f}%' if total else '—'
+            v=(r['name'],self.status(r['state']),pct,human(total),human(speed)+'/s' if speed else '—',eta((total-n)/speed) if speed and total is not None else '—')
+            if r['id'] in existing: self.tree.item(r['id'],values=v); self.tree.move(r['id'],'',i)
+            else: self.tree.insert('',i,iid=r['id'],values=v)
+        if visible: self.empty.pack_forget()
+        else: self.empty.pack(anchor='w',pady=6,before=self.table_frame)
+        if self.selected in ids: self.tree.selection_set(self.selected)
+        else: self.selected=None
+        self.update_detail()
+    def on_select(self,event=None):
+        sel=self.tree.selection(); self.selected=sel[0] if sel else None; self.update_detail()
+    def update_detail(self):
+        r=self.current.get(self.selected); st=r['state'] if r else None
+        enabled={'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
+        for k,b in self.buttons.items(): b.configure(state='normal' if enabled[k] else 'disabled')
+        if not r: self.detail_name.config(text=self.t('none')); self.set_detail(''); self.bar['value']=0; return
+        self.detail_name.config(text=r['name']); total=r['total']; n=r['downloaded']; self.bar['value']=100 if st=='completed' else min(100,n*100/total) if total else 0
+        verify=(('SHA-256 khớp' if r['expected_hash'] else 'Đã tính SHA-256; chưa có mã đối chiếu') if self.lang=='vi' else ('SHA-256 matched' if r['expected_hash'] else 'SHA-256 calculated; no trusted reference')) if st=='completed' else '—'
+        window = (f"\n\n{self.t('schedule_window')}\n{format_time(r['scheduled_at'])}\n→ {format_time(r['stop_at']) or '—'}" if r['scheduled_at'] is not None else '')
+        queue=f"\n\n{self.t('queue_name')}\n{r['queue_name'] or self.t('ungrouped')}\n{self.t('priority')}: {self.t({-1:'low',0:'normal',1:'high'}[r['priority']])}"
+        retry=f"\n\n{self.t('retries')}: {r['retry_count']}" + (f"\n{self.t('retry_next')}\n{format_time(r['retry_at'])}" if r['retry_at'] is not None else '')
+        self.set_detail(f"{self.t('status')}\n{self.status(st)}\n\n{self.t('category')}: {self.t(category_for(r['name']))}{window}{queue}{retry}\n\n{self.t('progress')}\n{human(n)} / {human(total)}\n\n{self.t('destination')}\n{r['target']}\n\n{self.t('source')}\n{r['origin']}\n\n{self.t('mode')}\n{r['mode'] or '—'} · {r['connections']}\n\n{self.t('verify')}\n{verify}\n\n{self.t('reason')}\n{r['error'] or '—'}\n\n{self.t('hash')}\n{r['actual_hash'] or '—'}")
+    def set_detail(self,text):
+        previous=self.detail.get('1.0','end-1c')
+        if previous==text:return
+        pos=self.detail.yview()[0]; self.detail.configure(state='normal'); self.detail.delete('1.0','end'); self.detail.insert('1.0',text); self.detail.configure(state='disabled'); self.detail.yview_moveto(pos)
+    def poll(self):
+        if self.closing: return
+        self.refresh()
+        if self.bridge and not any(isinstance(w,tk.Toplevel) for w in self.root.winfo_children()):
+            url=self.bridge.take()
+            if url is not None:
+                self.root.deiconify(); self.root.lift(); self.add_dialog(initial_url=url)
+        self.root.after(400,self.poll)
+    def action(self,fn):
+        if self.closing:return
+        try: fn(); self.refresh()
+        except (DownloadError,OSError,ValueError) as e: messagebox.showerror('VietFetch',str(e),parent=self.root)
+    def pause(self):
+        if self.selected: self.action(lambda:self.engine.pause(self.selected))
+    def resume(self):
+        if not self.selected:return
+        r=self.current[self.selected]
+        if r['state']=='needs_link': self.refresh_link(); return
+        if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=self.root):return
+        if r['mode']=='single' and r['downloaded'] and not messagebox.askyesno('VietFetch',self.t('single_note'),parent=self.root):return
+        self.action(lambda:self.engine.resume(self.selected))
+    def refresh_link(self):
+        if not self.selected:return
+        r=self.current[self.selected]
+        if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=self.root):return
+        prompt=self.t('link_note') + ('\n\n'+self.t('single_note') if r['mode']=='single' and r['downloaded'] else '')
+        url=simpledialog.askstring('VietFetch',prompt,parent=self.root)
+        if url: self.action(lambda:self.engine.resume(self.selected,url))
+    def _stop_bridge(self):
+        if self.bridge is not None:
+            bridge,self.bridge=self.bridge,None
+            bridge.close()
+    def _destroy_bridge(self,event):
+        if event.widget is self.root:self._stop_bridge()
+    def browser_dialog(self):
+        if self.closing:return
+        w=self.dialog(self.t('browser'),580,340); w.minsize(540,320)
+        f=ttk.Frame(w,padding=22); f.pack(fill='both',expand=True)
+        ttk.Label(f,text=self.t('browser'),style='Heading.TLabel').pack(anchor='w')
+        ttk.Label(f,text=self.t('browser_hint'),wraplength=510,justify='left').pack(anchor='w',pady=(12,12))
+        status=ttk.Label(f,text='',wraplength=510); status.pack(anchor='w',pady=6)
+        def update():
+            status.configure(text=self.t('browser_on' if self.bridge else 'browser_off'))
+            action.configure(text=self.t('browser_disable' if self.bridge else 'browser_enable'))
+        def toggle():
+            try:
+                if self.bridge:self._stop_bridge()
+                else:self.bridge=BrowserBridge(self.engine.data_dir)
+                update()
+            except (OSError,ValueError):
+                status.configure(text=self.t('browser_failed'))
+        row=ttk.Frame(f); row.pack(side='bottom',fill='x')
+        ttk.Button(row,text=self.t('close'),command=w.destroy).pack(side='right')
+        action=ttk.Button(row,style='Primary.TButton',command=toggle); action.pack(side='right',padx=8)
+        update()
+    def settings_dialog(self):
+        if self.closing:return
+        w=self.dialog(self.t('settings'),560,340); w.minsize(520,330)
+        f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
+        config=self.engine.settings(); cap=tk.StringVar(value=str(config['global_limit']//1024)); attempts=tk.StringVar(value=str(config['max_retries']))
+        ttk.Label(f,text=self.t('settings_hint'),wraplength=475,style='Muted.TLabel').pack(anchor='w',pady=(0,12))
+        for key,var in [('global_limit',cap),('retry_count',attempts)]:
+            ttk.Label(f,text=self.t(key)).pack(anchor='w',pady=(6,3)); ttk.Entry(f,textvariable=var).pack(fill='x')
+        buttons=ttk.Frame(f);buttons.pack(side='bottom',fill='x',pady=(8,0))
+        error=ttk.Label(f,text='',wraplength=475,foreground=self.c['danger']);error.pack(anchor='w',pady=6)
+        def submit():
+            try:self.engine.configure(int(cap.get())*1024,int(attempts.get()));w.destroy();self.refresh()
+            except (ValueError,DownloadError) as e:error.config(text=str(e))
+        ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+    def queue_dialog(self):
+        if self.closing or not self.selected:return
+        id=self.selected; r=self.current[id]
+        w=self.dialog(self.t('queue_edit'),530,325); w.minsize(500,315)
+        f=ttk.Frame(w,padding=20);f.pack(fill='both',expand=True)
+        ttk.Label(f,text=r['name'],wraplength=445,style='Muted.TLabel').pack(anchor='w',pady=(0,8))
+        group=tk.StringVar(value=r['queue_name']);ttk.Label(f,text=self.t('queue_name')).pack(anchor='w');ttk.Entry(f,textvariable=group).pack(fill='x',pady=(3,10))
+        ttk.Label(f,text=self.t('priority')).pack(anchor='w');priority=ttk.Combobox(f,values=[self.t('low'),self.t('normal'),self.t('high')],state='readonly');priority.current(r['priority']+1);priority.pack(fill='x',pady=(3,8))
+        ttk.Label(f,text=self.t('queue_hint'),wraplength=445,style='Muted.TLabel').pack(anchor='w')
+        buttons=ttk.Frame(f);buttons.pack(side='bottom',fill='x',pady=(5,0))
+        error=ttk.Label(f,text='',wraplength=445,foreground=self.c['danger']);error.pack(anchor='w',pady=4)
+        def submit():
+            try:self.engine.set_queue(id,group.get(),priority.current()-1);w.destroy();self.refresh()
+            except (ValueError,DownloadError) as e:error.config(text=str(e))
+        ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+    def schedule_dialog(self):
+        if not self.selected or self.closing: return
+        id=self.selected; r=self.current[id]
+        needs_url=not self.engine.has_source(id)
+        single_warning=r['mode']=='single' and r['downloaded']
+        height=430 + (85 if needs_url else 0) + (55 if single_warning else 0)
+        w=self.dialog(self.t('schedule_title'),660,height); w.minsize(640,height)
+        f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
+        ttk.Label(f,text=r['name'],font=('TkDefaultFont',12,'bold'),wraplength=570).pack(anchor='w',pady=(0,8))
+        ttk.Label(f,text=self.t('schedule_hint'),wraplength=570).pack(anchor='w',pady=(0,8))
+        ttk.Label(f,text=f"{self.t('schedule_tz')}: {datetime.now().astimezone().strftime('%Z %z')}",style='Muted.TLabel').pack(anchor='w')
+        vals={}
+        for key,value in [('schedule_start',format_time(r['scheduled_at']) or suggested_start()),('schedule_stop',format_time(r['stop_at']))]:
+            ttk.Label(f,text=self.t(key)).pack(anchor='w',pady=(8,2)); vals[key]=tk.StringVar(value=value); ttk.Entry(f,textvariable=vals[key]).pack(fill='x')
+        if needs_url:
+            ttk.Label(f,text=self.t('schedule_link'),wraplength=570).pack(anchor='w',pady=(8,2)); vals['url']=tk.StringVar(); ttk.Entry(f,textvariable=vals['url']).pack(fill='x')
+        if r['mode']=='single' and r['downloaded']:
+            ttk.Label(f,text=self.t('single_note'),style='Muted.TLabel',wraplength=570).pack(anchor='w',pady=(5,0))
+        ttk.Label(f,text=self.t('schedule_verifying'),style='Muted.TLabel',wraplength=570).pack(anchor='w',pady=8)
+        error=ttk.Label(f,text='',foreground=self.c['danger'],wraplength=570); error.pack(anchor='w')
+        def submit():
+            try:
+                start=parse_time(vals['schedule_start'].get()); stop_text=vals['schedule_stop'].get().strip(); end=parse_time(stop_text) if stop_text else None
+                self.engine.schedule(id,start,end,vals['url'].get() if needs_url else None)
+                w.destroy(); self.filter='scheduled'; self.refresh()
+            except (DownloadError,ValueError,OSError,OverflowError) as e: error.config(text=str(e))
+        buttons=ttk.Frame(f); buttons.pack(side='bottom',fill='x',pady=(6,0))
+        ttk.Button(buttons,text=self.t('schedule_save'),style='Primary.TButton',command=submit).pack(side='right')
+        ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+        if r['scheduled_at'] is not None:
+            def cancel_schedule():
+                try:
+                    self.engine.cancel_schedule(id); w.destroy(); self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); self.refresh()
+                except (DownloadError,OSError,ValueError) as e: error.config(text=str(e))
+            ttk.Button(buttons,text=self.t('schedule_cancel'),command=cancel_schedule).pack(side='left')
+
+    def remove(self):
+        if self.selected and messagebox.askyesno('VietFetch',self.t('remove_note'),parent=self.root): self.action(lambda:self.engine.remove(self.selected))
+    def show_folder(self):
+        if not self.selected:return
+        path=Path(self.current[self.selected]['target']).parent
+        def open_dir():
+            if sys.platform=='win32': os.startfile(str(path))
+            else: subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(path)])
+        self.action(open_dir)
+    def dialog(self,title,width=620,height=430):
+        win=tk.Toplevel(self.root); win.title(title); self.root.update_idletasks()
+        x=self.root.winfo_rootx()+max(0,(self.root.winfo_width()-width)//2); y=self.root.winfo_rooty()+max(0,(self.root.winfo_height()-height)//2)
+        win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
+    def add_dialog(self,initial_url=None):
+        if self.closing:return
+        w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),670,570); w.minsize(630,560); f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
+        vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
+        for i,k in enumerate(vals):
+            ttk.Label(f,text=self.t(k)).grid(row=i*2,column=0,columnspan=2,sticky='w',pady=(7,3)); ent=ttk.Entry(f,textvariable=vals[k]); ent.grid(row=i*2+1,column=0,sticky='ew',padx=(0,8));
+            if k=='url': ent.focus_set()
+            if k=='destination':
+                def browse():
+                    try: name=suggested_name(validate_url(vals['url'].get()))
+                    except DownloadError: name='download'
+                    path=filedialog.asksaveasfilename(parent=w,initialfile=name,initialdir=str(Path.home()/'Downloads'))
+                    if path:vals['destination'].set(path)
+                ttk.Button(f,text=self.t('browse'),command=browse).grid(row=i*2+1,column=1)
+        f.columnconfigure(0,weight=1)
+        error=ttk.Label(f,text=self.t('browser_confirm_hint') if initial_url else '',foreground=self.c['danger'],wraplength=600); error.grid(row=10,column=0,columnspan=2,sticky='w',pady=(8,0))
+        def submit(start):
+            try:
+                url=validate_url(vals['url'].get()); dest=vals['destination'].get()
+                if not dest: raise DownloadError(self.t('destination')+' is required.')
+                id=self.engine.add(url,dest,int(vals['connections'].get()),vals['checksum'].get(),int(vals['limit'].get())*1024,start=start)
+                self.selected=id; self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); w.destroy(); self.refresh()
+            except (DownloadError,ValueError,OSError) as e: error.config(text=str(e))
+        buttons=ttk.Frame(f); buttons.grid(row=11,column=0,columnspan=2,sticky='e',pady=12)
+        ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
+    def batch_dialog(self):
+        if self.closing:return
+        w=self.dialog(self.t('batch'),740,600); w.minsize(650,570); f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)
+        ttk.Label(f,text=self.t('batch_hint'),wraplength=675).pack(anchor='w',pady=(0,8)); urls=tk.Text(f,height=6,wrap='none',bg=self.c['panel'],fg=self.c['text'],insertbackground=self.c['text']); urls.pack(fill='x')
+        folder=tk.StringVar(value=str(Path.home()/'Downloads')); row=ttk.Frame(f); row.pack(fill='x',pady=8); ttk.Entry(row,textvariable=folder).pack(side='left',fill='x',expand=True)
+        def pick():
+            path=filedialog.askdirectory(parent=w)
+            if path:folder.set(path)
+        ttk.Button(row,text=self.t('browse'),command=pick).pack(side='right',padx=(7,0))
+        preview=tk.Listbox(f,height=10,bg=self.c['panel'],fg=self.c['text']); preview.pack(fill='both',expand=True); error=ttk.Label(f,text='',wraplength=680); error.pack(anchor='w',pady=5)
+        jobs=[]; snapshot=None
+        def show():
+            nonlocal snapshot,jobs
+            try:
+                snapshot=(urls.get('1.0','end-1c'),folder.get()); jobs=preview_batch(*snapshot,[r['target'] for r in self.engine.list()]); preview.delete(0,'end')
+                for _,p in jobs:preview.insert('end',p.name)
+                error.config(text=f'{len(jobs)} files · {folder.get()}'); confirm.configure(state='normal')
+            except (DownloadError,OSError,ValueError) as e: jobs=[]; preview.delete(0,'end'); error.config(text=str(e)); confirm.configure(state='disabled')
+        def submit():
+            if snapshot!=(urls.get('1.0','end-1c'),folder.get()): show(); error.config(text='Preview updated. Confirm again.');return
+            added=0
+            try:
+                for url,p in jobs:self.engine.add(url,p);added+=1
+            except (DownloadError,OSError,ValueError) as e:messagebox.showerror('VietFetch',f'{added}/{len(jobs)} added. {e}',parent=w)
+            w.destroy(); self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); self.refresh()
+        buttons=ttk.Frame(f);buttons.pack(fill='x',pady=(5,0));ttk.Button(buttons,text=self.t('preview'),command=show).pack(side='left');confirm=ttk.Button(buttons,text=self.t('confirm'),style='Primary.TButton',state='disabled',command=submit);confirm.pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+    def close(self):
+        if self.closing:return
+        self.closing=True
+        self._stop_bridge()
+        for w in self.root.winfo_children():
+            if isinstance(w,tk.Toplevel): w.destroy()
+        self.footer.config(text='Closing safely…')
+        done=threading.Event()
+        def shutdown():
+            try:self.engine.close()
+            finally:done.set()
+        threading.Thread(target=shutdown,daemon=False).start()
+        def check():
+            if done.is_set():self.root.destroy()
+            else:self.root.after(100,check)
+        check()
+
+def main():
+    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en'),default='vi'); parser.add_argument('--theme',choices=('light','dark'),default='light'); parser.add_argument('--smoke-test',type=Path,help='Run isolated UI/asset check and create a new JSON report.'); args=parser.parse_args()
+    if args.smoke_test is not None:
+        from .smoke import run
+        return run(args.smoke_test)
+    root=tk.Tk()
+    try:engine=Engine(args.data_dir)
+    except (DownloadError,OSError) as e:messagebox.showerror('VietFetch',str(e),parent=root);root.destroy();return 1
+    App(root,engine,args.lang,args.theme); root.mainloop();return 0

@@ -1,0 +1,65 @@
+name: VietFetch native preview builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: native-preview-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            architecture: x64
+          - os: macos-15
+            architecture: arm64
+          - os: macos-15-intel
+            architecture: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Verify runtime architecture and Tk
+        env:
+          TARGET_ARCH: ${{ matrix.architecture }}
+        run: python tools/check_target.py
+      - name: Engine, scheduler, storage and browser regression gates
+        run: python tools/run_release_tests.py
+      - name: Desktop tests (required)
+        run: python -m unittest discover -s tests -p test_ui.py -v
+      - name: Install packaging tool
+        run: python -m pip install pyinstaller==6.12.0
+      - name: Install macOS icon conversion dependency
+        if: runner.os == 'macOS'
+        run: python -m pip install pillow==12.2.0
+      - name: Build unsigned native preview
+        run: python tools/build_preview.py
+      - name: Verify native app and host (required)
+        run: python tools/smoke_preview.py
+      - name: Install WiX for MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
+          "$env:RUNNER_TEMP/wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build EXE, MSI and portable ZIP or DMG
+        run: python tools/package_native.py
+      - name: Verify distributed package on disposable runner (required)
+        run: python tools/verify_package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VietFetch-0.8.0-preview-${{ matrix.os }}-${{ matrix.architecture }}
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 14

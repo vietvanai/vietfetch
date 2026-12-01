@@ -1,0 +1,16 @@
+test_invalid_and_past (test_schedule.TestScheduleTime.test_invalid_and_past) ... ok
+test_offsets_roundtrip (test_schedule.TestScheduleTime.test_offsets_roundtrip) ... ok
+test_cancel_prevents_requests (test_schedule.TestScheduler.test_cancel_prevents_requests) ... ok
+test_cancel_saved_schedule_after_restart (test_schedule.TestScheduler.test_cancel_saved_schedule_after_restart) ... ok
+test_expired_window_cannot_start_after_queue_releases (test_schedule.TestScheduler.test_expired_window_cannot_start_after_queue_releases) ... ok
+test_restart_requires_explicit_url_and_new_schedule (test_schedule.TestScheduler.test_restart_requires_explicit_url_and_new_schedule) ... ok
+test_resume_now_cancels_schedule (test_schedule.TestScheduler.test_resume_now_cancels_schedule) ... ok
+test_schedule_rejects_active_and_completed (test_schedule.TestScheduler.test_schedule_rejects_active_and_completed) ... ok
+test_starts_only_when_due (test_schedule.TestScheduler.test_starts_only_when_due) ... ok
+test_stop_preserves_checkpoint (test_schedule.TestScheduler.test_stop_preserves_checkpoint) ... ok
+test_v02_db_migration_preserves_record (test_schedule.TestScheduler.test_v02_db_migration_preserves_record) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 9.451s
+
+OK

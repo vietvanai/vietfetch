@@ -1,0 +1,12 @@
+test_legacy_checkpoint_name (test_brand.BrandTests.test_legacy_checkpoint_name) ... ok
+test_legacy_storage_locations (test_brand.BrandTests.test_legacy_storage_locations) ... ok
+test_macos_icon_header (test_brand.BrandTests.test_macos_icon_header) ... ok
+test_png_dimensions (test_brand.BrandTests.test_png_dimensions) ... ok
+test_vector_masters_outlined (test_brand.BrandTests.test_vector_masters_outlined) ... ok
+test_version_alias (test_brand.BrandTests.test_version_alias) ... ok
+test_windows_icon_contains_sizes (test_brand.BrandTests.test_windows_icon_contains_sizes) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.221s
+
+OK

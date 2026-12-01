@@ -1,0 +1,47 @@
+test_bounds (test_batch.TestBatch.test_bounds) ... ok
+test_existing_and_reserved_names (test_batch.TestBatch.test_existing_and_reserved_names) ... ok
+test_no_duplicate_urls (test_batch.TestBatch.test_no_duplicate_urls) ... ok
+test_numbered_expansion (test_batch.TestBatch.test_numbered_expansion) ... ok
+test_bad_hash (test_engine.TestEngine.test_bad_hash) ... ok
+test_changed_etag_blocks (test_engine.TestEngine.test_changed_etag_blocks) ... ok
+test_changed_url_requires_hash (test_engine.TestEngine.test_changed_url_requires_hash) ... ok
+test_corrupt_checkpoint_blocks (test_engine.TestEngine.test_corrupt_checkpoint_blocks) ... ok
+test_empty_file (test_engine.TestEngine.test_empty_file) ... ok
+test_existing_file_protected (test_engine.TestEngine.test_existing_file_protected) ... ok
+test_expired_and_throttle (test_engine.TestEngine.test_expired_and_throttle) ... ok
+test_hard_process_kill_recovery (test_engine.TestEngine.test_hard_process_kill_recovery) ... ok
+test_input_and_single_instance (test_engine.TestEngine.test_input_and_single_instance) ... ok
+test_late_collision_protected (test_engine.TestEngine.test_late_collision_protected) ... ok
+test_limit (test_engine.TestEngine.test_limit) ... ok
+test_no_range (test_engine.TestEngine.test_no_range) ... ok
+test_oversized_segment_never_published_on_retry (test_engine.TestEngine.test_oversized_segment_never_published_on_retry) ... ok
+test_parallel_exact_hash (test_engine.TestEngine.test_parallel_exact_hash) ... ok
+test_pause_resume (test_engine.TestEngine.test_pause_resume) ... ok
+test_queue_and_remove_keeps_file (test_engine.TestEngine.test_queue_and_remove_keeps_file) ... ok
+test_real_parallel_workers (test_engine.TestEngine.test_real_parallel_workers) ... ok
+test_refresh_with_trusted_hash (test_engine.TestEngine.test_refresh_with_trusted_hash) ... ok
+test_restart_recovery (test_engine.TestEngine.test_restart_recovery) ... ok
+test_truncated (test_engine.TestEngine.test_truncated) ... ok
+test_unknown_size (test_engine.TestEngine.test_unknown_size) ... ok
+test_weak_etag_falls_back (test_engine.TestEngine.test_weak_etag_falls_back) ... ok
+test_wrong_range (test_engine.TestEngine.test_wrong_range) ... ok
+test_invalid_and_past (test_schedule.TestScheduleTime.test_invalid_and_past) ... ok
+test_offsets_roundtrip (test_schedule.TestScheduleTime.test_offsets_roundtrip) ... ok
+test_cancel_prevents_requests (test_schedule.TestScheduler.test_cancel_prevents_requests) ... ok
+test_cancel_saved_schedule_after_restart (test_schedule.TestScheduler.test_cancel_saved_schedule_after_restart) ... ok
+test_expired_window_cannot_start_after_queue_releases (test_schedule.TestScheduler.test_expired_window_cannot_start_after_queue_releases) ... ok
+test_restart_requires_explicit_url_and_new_schedule (test_schedule.TestScheduler.test_restart_requires_explicit_url_and_new_schedule) ... ok
+test_resume_now_cancels_schedule (test_schedule.TestScheduler.test_resume_now_cancels_schedule) ... ok
+test_schedule_rejects_active_and_completed (test_schedule.TestScheduler.test_schedule_rejects_active_and_completed) ... ok
+test_starts_only_when_due (test_schedule.TestScheduler.test_starts_only_when_due) ... ok
+test_stop_preserves_checkpoint (test_schedule.TestScheduler.test_stop_preserves_checkpoint) ... ok
+test_v02_db_migration_preserves_record (test_schedule.TestScheduler.test_v02_db_migration_preserves_record) ... ok
+test_add_dialog_download_and_filters (test_ui.TestDesktop.test_add_dialog_download_and_filters) ... ok
+test_batch_preview_confirm_real_download (test_ui.TestDesktop.test_batch_preview_confirm_real_download) ... ok
+test_schedule_dialog_and_cancel (test_ui.TestDesktop.test_schedule_dialog_and_cancel) ... ok
+test_theme_locale_and_window (test_ui.TestDesktop.test_theme_locale_and_window) ... ok
+
+----------------------------------------------------------------------
+Ran 42 tests in 25.665s
+
+OK

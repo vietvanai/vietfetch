@@ -1,0 +1,10 @@
+test_add_dialog_download_and_filters (test_ui.TestDesktop.test_add_dialog_download_and_filters) ... ok
+test_batch_preview_confirm_real_download (test_ui.TestDesktop.test_batch_preview_confirm_real_download) ... ok
+test_schedule_dialog_and_cancel (test_ui.TestDesktop.test_schedule_dialog_and_cancel) ... ok
+test_theme_locale_and_window (test_ui.TestDesktop.test_theme_locale_and_window) ... ok
+test_vietfetch_logo_and_theme (test_ui.TestDesktop.test_vietfetch_logo_and_theme) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 3.214s
+
+OK

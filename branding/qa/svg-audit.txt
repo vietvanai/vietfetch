@@ -1,0 +1,30 @@
+
+=== symbol-light.svg  (610 bytes)
+viewBox 0 0 256 256 · aspect 1.0 (square)
+colours 2: #0dada2 #07585c · gradients 0 · anchors 28
+margins L18.0 R18.0 T54.0 B52.0 · bbox fill 0.504
+✔ no issues found
+production-readiness score: 100/100 (heuristic)
+
+=== horizontal-light.svg  (3030 bytes)
+viewBox 0 0 633 150 · aspect 4.22 (horizontal)
+colours 2: #0dada2 #07585c · gradients 0 · anchors 145
+margins L11.0 R14.3 T29.9 B28.6 · bbox fill 0.586
+▲ WARN [near-miss-angle] 2 straight edge(s) are 0.3–3° off a clean angle — they read as mistakes. Snap them: 107.1° (→105°) len 33.5 at (223,36); 72.3° (→75°) len 33.6 at (200,68). (Expected — and fine — for type set on a curve or deliberately rotated elements.)
+production-readiness score: 92/100 (heuristic)
+
+=== stacked-light.svg  (3037 bytes)
+viewBox 0 0 493 350 · aspect 1.409 (wide)
+colours 2: #0dada2 #07585c · gradients 0 · anchors 145
+margins L20.2 R24.3 T34.6 B18.8 · bbox fill 0.771
+▲ WARN [near-miss-angle] 2 straight edge(s) are 0.3–3° off a clean angle — they read as mistakes. Snap them: 107.1° (→105°) len 33.5 at (73,257); 72.3° (→75°) len 33.6 at (50,289). (Expected — and fine — for type set on a curve or deliberately rotated elements.)
+· INFO [precision] Coordinates with 4+ decimals: round to 0–2 decimals to reduce size and reveal misalignments.
+· INFO [off-centre-y] Vertical margins differ (top 34.6, bottom 18.8). Remember the optical centre sits slightly above the geometric centre.
+production-readiness score: 90/100 (heuristic)
+
+=== app-icon.svg  (717 bytes)
+viewBox 0 0 256 256 · aspect 1.0 (square)
+colours 2: #07585c #ffffff · gradients 0 · anchors 37
+margins L5.0 R5.0 T5.0 B5.0 · bbox fill 0.923
+· INFO [on-tile] White artwork on a full-canvas tile/container — fine for app icons and avatars; make sure a version without the tile exists for other uses.
+production-readiness score: 99/100 (heuristic)

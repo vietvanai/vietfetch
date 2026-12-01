@@ -1,0 +1,12 @@
+test_category_read_only (test_groups.Groups.test_category_read_only) ... ok
+test_exact_group_pause_resume_integrity (test_groups.Groups.test_exact_group_pause_resume_integrity) ... ok
+test_invalid_group_and_action (test_groups.Groups.test_invalid_group_and_action) ... ok
+test_pause_cancels_one_time_window (test_groups.Groups.test_pause_cancels_one_time_window) ... ok
+test_priority_before_dispatch (test_groups.Groups.test_priority_before_dispatch) ... ok
+test_restart_no_implicit_network (test_groups.Groups.test_restart_no_implicit_network) ... ok
+test_resume_skips_schedule_and_single_restart (test_groups.Groups.test_resume_skips_schedule_and_single_restart) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 5.460s
+
+OK

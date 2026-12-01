@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "VietFetch Link Handoff",
+  "version": "0.8.0",
+  "description": "Send a link you choose to VietFetch for review. No automatic download or cookie access.",
+  "permissions": [
+    "nativeMessaging",
+    "contextMenus"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA58G3XsdmiIsiZt7nzgkKVNFRWdDRrtUkXWebdWgP3+FD7I3EumfAmoGpqMTAlGp6zcqiAy2fJWL/jJnuKMsBJDIbmnpSQjzKuyvKSm88+/tbu9wRF2Pu4U17VDyRSGQdNJsf9SnIsF/4mU0aKE5piX+KSuPxWrvv1rDIqJ+nlzwO5TZ4Ns4//g09QaecA8BoXmjSttQ5yY5V9nByXtu1B78HreonprTVyyKMIxoNX6EP3kpPW78n5QDo9Ay6oYMXhIxAdCrW3L7tUhQDGDRZszKP4ZOND3NjCX0ZTp066i9flAR/LwrVd33Jc9LX1MmaLtG0r40GcLIA435HLIB3zQIDAQAB",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "VietFetch",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  }
+}

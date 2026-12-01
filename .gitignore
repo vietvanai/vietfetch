@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.spec
+*.sqlite3*
+*.lock
+.flowdown-*/
+release-out/
+*.bundle
+*.log
+.env
+.env.*

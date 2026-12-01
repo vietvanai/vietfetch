@@ -1,0 +1,2 @@
+Legacy v0.3 partial checkpoint exists; ID 075955a440264beba7ee1a1fdee8dfa6
+PASS: v0.4 retained ID and resumed real v0.3 checkpoint; SHA-256 ddfdcfb8f2b79ab7c7ab6accf218087ae22c5f910c41ba86108617355ae42852

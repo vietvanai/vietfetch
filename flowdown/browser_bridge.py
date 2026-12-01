@@ -1,0 +1,281 @@
+"""Session-scoped native handoff. No network listener, pickle, or URL persistence.
+
+The OS account is the security boundary: other processes under the same user
+can inspect user files. The capability is random, rotated each session and
+never written to the download database. Desktop consent is still required.
+"""
+from __future__ import annotations
+import hmac
+import json
+import os
+import queue
+import re
+import secrets
+import shutil
+import socket
+import struct
+import time
+import stat
+import tempfile
+import threading
+from multiprocessing.connection import Client, Listener
+from pathlib import Path
+from .engine import DownloadError, validate_url
+
+HOST = 'com.vietfetch.handoff'
+SESSION = 'browser-session.json'
+MAX_FRAME = 16384
+MAX_URL = 8192
+MAX_PENDING = 8
+
+
+def response(code):
+    return {'ok': code in ('ready', 'queued'), 'code': code}
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+
+
+def decode(data):
+    if not 0 < len(data) <= MAX_FRAME:
+        raise ValueError('Invalid frame size')
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('Duplicate key')
+            result[key] = value
+        return result
+    try:
+        value = json.loads(data.decode('utf-8'), object_pairs_hook=unique)
+    except RecursionError as exc:
+        raise ValueError('JSON nesting too deep') from exc
+    pending = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if depth > 12:
+            raise ValueError('JSON nesting too deep')
+        if isinstance(item, dict):
+            pending.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            pending.extend((child, depth + 1) for child in item)
+    return value
+
+
+def request(value):
+    if type(value) is not dict or type(value.get('v')) is not int or value['v'] != 1:
+        raise ValueError('Invalid version')
+    action = value.get('action')
+    if action == 'ping' and set(value) == {'v', 'action'}:
+        return value
+    if action != 'offer' or set(value) != {'v', 'action', 'url'} or type(value['url']) is not str:
+        raise ValueError('Invalid request')
+    url = value['url']
+    if not 0 < len(url.encode('utf-8')) <= MAX_URL or any(ord(c) < 32 or ord(c) == 127 for c in url):
+        raise ValueError('Invalid URL')
+    return {'v': 1, 'action': 'offer', 'url': validate_url(url)}
+
+
+def _private_json(path, data):
+    # A fresh, mode-0600 file replaces the old descriptor atomically.
+    fd, temp = tempfile.mkstemp(prefix='.browser-session-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(encode(data))
+            out.flush()
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def _descriptor(data_dir):
+    path = Path(data_dir) / SESSION
+    if path.is_symlink():
+        raise ValueError('Invalid session')
+    with path.open('rb') as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+            raise ValueError('Invalid session')
+        if os.name != 'nt' and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError('Insecure session')
+        d = decode(file.read(4096))
+    if type(d) is not dict or set(d) != {'v', 'family', 'address', 'token'} or d['v'] != 1:
+        raise ValueError('Invalid session')
+    if type(d['token']) is not str or not re.fullmatch('[0-9a-f]{64}', d['token']):
+        raise ValueError('Invalid session')
+    address = d['address']
+    if not isinstance(address, str):
+        raise ValueError('Invalid session')
+    if os.name == 'nt':
+        if d['family'] != 'AF_PIPE' or not re.fullmatch(r'\\\\\.\\pipe\\VietFetch-[0-9a-f]{32}', address):
+            raise ValueError('Invalid pipe')
+    else:
+        if d['family'] != 'AF_UNIX' or not Path(address).is_absolute() or Path(address).name != 'handoff.sock':
+            raise ValueError('Invalid socket')
+        parent = Path(address).parent
+        info = parent.stat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('Insecure socket directory')
+    return d
+
+
+def read_ipc(conn, family, timeout):
+    """Bound a whole POSIX multiprocessing byte frame, not just its first byte.
+
+    Unix Connection uses a signed 32-bit network-order size prefix. Our protocol
+    never permits the extended-size frame. Duplicate the fd so conn retains
+    ownership. Windows named pipes have a different message-oriented transport;
+    retain its original poll/recv path until native verification is available.
+    """
+    if family != 'AF_UNIX':
+        if not conn.poll(timeout): raise TimeoutError('IPC timeout')
+        return conn.recv_bytes(MAX_FRAME)
+    deadline = time.monotonic() + timeout
+    with socket.socket(fileno=os.dup(conn.fileno())) as sock:
+        def exact(n):
+            data = bytearray()
+            while len(data) < n:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0: raise TimeoutError('IPC timeout')
+                sock.settimeout(remaining)
+                chunk = sock.recv(n-len(data))
+                if not chunk: raise EOFError('Incomplete frame')
+                data.extend(chunk)
+            return bytes(data)
+        size = struct.unpack('!i',exact(4))[0]
+        if not 0 < size <= MAX_FRAME: raise ValueError('Invalid IPC frame size')
+        return exact(size)
+
+
+def forward(data_dir, message):
+    """Called by one-shot browser host. All errors map to secret-free codes."""
+    try:
+        message = request(message)
+    except (ValueError, DownloadError, UnicodeError, TypeError):
+        return response('invalid_request')
+    try:
+        d = _descriptor(data_dir)
+        with Client(d['address'], family=d['family']) as conn:
+            conn.send_bytes(encode({'token': d['token'], 'request': message}))
+            result = decode(read_ipc(conn,d['family'],2))
+            if type(result) is not dict or result.get('code') not in ('ready', 'queued', 'busy', 'disabled', 'invalid_request', 'unauthorized'):
+                return response('unavailable')
+            return response(result['code'])
+    except (OSError, EOFError, ValueError, TypeError, KeyError, UnicodeError):
+        return response('unavailable')
+
+
+class BrowserBridge:
+    def __init__(self, data_dir):
+        self.data_dir = Path(data_dir)
+        self.inbox = queue.Queue(MAX_PENDING)
+        self.stop = threading.Event()
+        self.token = secrets.token_hex(32)
+        self.temp = None
+        self.listener = None
+        self.thread = None
+        self.session = self.data_dir / SESSION
+        self.closed = False
+        if os.name == 'nt':
+            self.family = 'AF_PIPE'
+            self.address = r'\\.\pipe\VietFetch-' + secrets.token_hex(16)
+        else:
+            self.family = 'AF_UNIX'
+            # Keep sockaddr_un short even on macOS with long user data paths.
+            self.temp = Path(tempfile.mkdtemp(prefix='vietfetch-', dir='/tmp'))
+            self.address = str(self.temp / 'handoff.sock')
+        try:
+            self.listener = Listener(self.address, family=self.family, backlog=8)
+            _private_json(self.session, {'v': 1, 'family': self.family, 'address': self.address, 'token': self.token})
+            self.thread = threading.Thread(target=self._serve, name='VietFetchHandoff', daemon=True)
+            self.thread.start()
+        except BaseException:
+            self.close()
+            raise
+
+    def _serve(self):
+        while not self.stop.is_set():
+            try:
+                conn = self.listener.accept()
+            except (OSError, EOFError):
+                break
+            with conn:
+                if self.stop.is_set():
+                    break
+                try:
+                    value = decode(read_ipc(conn,self.family,1))
+                    result = self._handle(value)
+                    conn.send_bytes(encode(result))
+                except (TimeoutError, EOFError):
+                    continue
+                except (OSError, ValueError, TypeError, UnicodeError):
+                    try:
+                        conn.send_bytes(encode(response('invalid_request')))
+                    except (OSError, EOFError):
+                        pass
+
+    def _handle(self, value):
+        if self.stop.is_set():
+            return response('disabled')
+        if (type(value) is not dict or set(value) != {'token', 'request'} or
+            type(value['token']) is not str or not value['token'].isascii() or
+            not hmac.compare_digest(value['token'], self.token)):
+            return response('unauthorized')
+        try:
+            msg = request(value['request'])
+        except (ValueError, DownloadError, UnicodeError, TypeError):
+            return response('invalid_request')
+        if msg['action'] == 'ping':
+            return response('ready')
+        try:
+            self.inbox.put_nowait(msg['url'])
+        except queue.Full:
+            return response('busy')
+        return response('queued')
+
+    def take(self):
+        if self.stop.is_set():
+            return None
+        try:
+            return self.inbox.get_nowait()
+        except queue.Empty:
+            return None
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.stop.set()
+        try:
+            # Do not remove a descriptor that belongs to a different session.
+            if _descriptor(self.data_dir)['token'] == self.token:
+                self.session.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if self.listener is not None:
+            try:
+                # Wake an accept() on the local listener. Never wait on the UI thread.
+                def wake():
+                    try:
+                        with Client(self.address, family=self.family):
+                            pass
+                    except (OSError, EOFError):
+                        pass
+                threading.Thread(target=wake, daemon=True).start()
+                if self.thread is not None:
+                    self.thread.join(timeout=1.25)
+                self.listener.close()
+            except OSError:
+                pass
+        if self.temp is not None:
+            shutil.rmtree(self.temp, ignore_errors=True)
+        while self.take_raw() is not None:
+            pass
+
+    def take_raw(self):
+        try:
+            return self.inbox.get_nowait()
+        except queue.Empty:
+            return None
