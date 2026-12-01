@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import re
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -120,7 +121,7 @@ class SmartTests(unittest.TestCase):
         self.assertEqual(self.row(id)['queue_name'],'')
     def test_v04_migration(self):
         id=self.add('/file',start=False);self.engine.close()
-        with sqlite3.connect(self.db/'library.sqlite3') as c:
+        with closing(sqlite3.connect(self.db/'library.sqlite3')) as c, c:
             for col in ('retry_at','retry_count','priority','queue_name'):c.execute('ALTER TABLE downloads DROP COLUMN '+col)
             c.execute('DROP TABLE settings')
         self.engine=Engine(self.db);r=self.row(id);self.assertEqual(r['id'],id);self.assertEqual((r['queue_name'],r['priority'],r['retry_count']),('',0,0));self.assertEqual(r['expected_hash'],SHA)

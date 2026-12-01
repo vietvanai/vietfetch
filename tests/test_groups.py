@@ -16,8 +16,8 @@ class Groups(unittest.TestCase):
         self.base=f'http://127.0.0.1:{self.server.server_port}'
     def tearDown(self):
         self.engine.close(); self.server.shutdown(); self.server.server_close(); self.thread.join(); self.temp.cleanup()
-    def add(self,name,group='Work',path='/slow',priority=0):
-        i=self.engine.add(self.base+path,self.dir/name,start=False,expected_hash=SHA); self.engine.set_queue(i,group,priority); return i
+    def add(self,name,group='Work',path='/slow',priority=0,speed_limit=0):
+        i=self.engine.add(self.base+path,self.dir/name,start=False,expected_hash=SHA,speed_limit=speed_limit); self.engine.set_queue(i,group,priority); return i
     def row(self,i): return next(r for r in self.engine.list() if r['id']==i)
     def wait(self,fn,timeout=12):
         end=time.monotonic()+timeout
@@ -26,7 +26,8 @@ class Groups(unittest.TestCase):
             time.sleep(.02)
         self.fail('Timed out')
     def test_exact_group_pause_resume_integrity(self):
-        a=self.add('a.zip'); b=self.add('b.pdf'); other=self.add('other.png','Personal')
+        # Leave a reliable pause window even when the local HTTP server is fast.
+        a=self.add('a.zip',speed_limit=1 << 20); b=self.add('b.pdf'); other=self.add('other.png','Personal')
         self.assertEqual(self.engine.group_action('Work','resume')['changed'],2)
         self.wait(lambda:0<self.row(a)['downloaded']<len(DATA))
         r=self.engine.group_action('Work','pause'); self.assertEqual(r['changed'],2)

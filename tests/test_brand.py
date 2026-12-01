@@ -21,7 +21,7 @@ class BrandTests(unittest.TestCase):
                 item=e.add('https://example.test/file',root/'target.bin',start=False)
                 row=e.list()[0]
                 self.assertEqual(row['id'],item)
-                self.assertEqual(e._workdir(row),root/('.flowdown-'+item))
+                self.assertEqual(e._workdir(row),root.resolve()/('.flowdown-'+item))
             finally:e.close()
     def test_png_dimensions(self):
         for name,size in [('lockup-light.png',(168,40)),('lockup-dark.png',(168,40)),('icon-32.png',(32,32)),('icon-64.png',(64,64))]:
