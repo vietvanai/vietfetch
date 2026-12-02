@@ -162,23 +162,37 @@ def verify(popup, app, engine, server, target):
 
 def firefox_popup(folder, env, cleanup):
     import json
-    from uuid import uuid4
 
     from selenium.webdriver import Firefox, FirefoxOptions
     from selenium.webdriver.firefox.service import Service
+    from selenium.webdriver.support.wait import WebDriverWait
 
-    extension_uuid = str(uuid4())
-    archive = Path(shutil.make_archive(str(folder/'vietfetch-firefox'), 'zip', ROOT/'browser/firefox'))
+    fixture = folder/'firefox-addon'
+    shutil.copytree(ROOT/'browser/firefox', fixture)
+    # Have the temporary extension open its own popup in a tab. Firefox
+    # restricts WebDriver navigation directly to an extension origin.
+    (fixture/'qa-open-popup.js').write_text(
+        "browser.runtime.onInstalled.addListener(() => browser.tabs.create({"
+        "url: browser.runtime.getURL('popup.html')}));",
+        encoding='utf-8',
+    )
+    manifest_path = fixture/'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    manifest['background']['scripts'].append('qa-open-popup.js')
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    archive = Path(shutil.make_archive(str(folder/'vietfetch-firefox'), 'zip', fixture))
     extension = archive.rename(archive.with_suffix('.xpi'))
     options = FirefoxOptions()
     options.add_argument('-headless')
-    options.set_preference('extensions.webextensions.uuids', json.dumps({
-        extension_id('firefox'): extension_uuid,
-    }))
     driver = Firefox(options=options, service=Service(env=env))
     cleanup.callback(driver.quit)
+    original_tabs = set(driver.window_handles)
     assert driver.install_addon(str(extension), temporary=True) == extension_id('firefox')
-    driver.get(f'moz-extension://{extension_uuid}/popup.html')
+    popup_tabs = WebDriverWait(driver, 12).until(
+        lambda browser: set(browser.window_handles) - original_tabs,
+        message='Firefox extension did not open its QA popup tab.',
+    )
+    driver.switch_to.window(popup_tabs.pop())
     return FirefoxPopup(driver)
 
 
@@ -219,21 +233,21 @@ def main():
     with tempfile.TemporaryDirectory(prefix='vf-browser-qa-') as tmp, ExitStack() as cleanup:
         folder = Path(tmp).resolve()
         env, library, profile = registration(folder, args, cleanup)
-        with Server() as server:
-            worker = Thread(target=server.serve_forever, daemon=True)
-            worker.start()
-            cleanup.callback(worker.join, 5)
-            cleanup.callback(server.shutdown)
-            root = tk.Tk()
-            cleanup.callback(root.destroy)
-            engine = Engine(library)
-            cleanup.callback(engine.close)
-            app = App(root, engine, 'en', 'light')
-            root.update()
+        server = cleanup.enter_context(Server())
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        cleanup.callback(worker.join, 5)
+        cleanup.callback(server.shutdown)
+        engine = Engine(library)
+        cleanup.callback(engine.close)
+        root = tk.Tk()
+        cleanup.callback(root.destroy)
+        app = App(root, engine, 'en', 'light')
+        root.update()
 
-            popup = (firefox_popup(folder, env, cleanup) if args.firefox
-                     else chrome_popup(profile, env, args.browser_executable, cleanup))
-            verify(popup, app, engine, server, folder/'verified.bin')
+        popup = (firefox_popup(folder, env, cleanup) if args.firefox
+                 else chrome_popup(profile, env, args.browser_executable, cleanup))
+        verify(popup, app, engine, server, folder/'verified.bin')
     print('Real browser acceptance passed.', flush=True)
 
 
