@@ -158,6 +158,48 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual((self.folder/'a.pdf').read_bytes(),DATA);self.assertEqual((self.folder/'b.zip').read_bytes(),DATA)
         self.assertTrue(any('Commands issued: 2' in x.cget('text') for x in descendants(w) if isinstance(x,ttk.Label)))
 
+    def test_update_check_opens_github_only_with_consent(self):
+        from unittest.mock import patch
+
+        from flowdown.updates import select_release
+        release = select_release(
+            [{'tag_name': 'v0.9.0-beta.1', 'draft': False, 'prerelease': True}],
+            '0.8.0', preview=True,
+        )
+        with (
+            patch('flowdown.app.check_release', return_value=release),
+            patch('flowdown.app.messagebox.askyesno', side_effect=(False, True)) as prompt,
+            patch('flowdown.app.webbrowser.open_new_tab') as open_release,
+        ):
+            self.app.check_updates()
+            self.wait(lambda: not self.app.update_pending)
+            self.assertEqual(prompt.call_count, 1)
+            open_release.assert_not_called()
+            self.app.check_updates(interactive=False)
+            self.wait(lambda: not self.app.update_pending)
+            self.assertEqual(prompt.call_count, 2)
+            open_release.assert_called_once_with(release.url)
+
+    def test_vault_dialog_requires_explicit_save_and_forget(self):
+        from test_vault import MemoryKeyring
+
+        self.engine.vault._backend = MemoryKeyring()
+        source = self.base + '/file?token=fixture'
+        download_id = self.engine.add(source, self.folder/'vault.zip', start=False)
+        self.app.selected = download_id
+        self.app.refresh()
+        self.app.vault_dialog()
+        self.root.update()
+        dialog = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+        buttons = {x.cget('text'): x for x in descendants(dialog) if isinstance(x, ttk.Button)}
+        self.assertIsNone(self.engine.vault.read(download_id))
+        buttons['Save current URL'].invoke()
+        self.assertEqual(self.engine.vault.read(download_id), source)
+        buttons['Forget saved URL'].invoke()
+        self.assertIsNone(self.engine.vault.read(download_id))
+        self.assertEqual(self.server.requested, [])
+        self.assertEqual(self.engine._get(download_id)['state'], 'paused')
+
     def test_refresh_reuses_unchanged_rows_and_preserves_selection(self):
         from unittest.mock import patch
 
