@@ -158,6 +158,29 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual((self.folder/'a.pdf').read_bytes(),DATA);self.assertEqual((self.folder/'b.zip').read_bytes(),DATA)
         self.assertTrue(any('Commands issued: 2' in x.cget('text') for x in descendants(w) if isinstance(x,ttk.Label)))
 
+    def test_refresh_reuses_unchanged_rows_and_preserves_selection(self):
+        from unittest.mock import patch
+
+        first = self.engine.add(self.base+'/file', self.folder/'first.zip', start=False)
+        second = self.engine.add(self.base+'/file', self.folder/'second.zip', start=False)
+        self.app.selected = first
+        self.app.refresh()
+        self.root.update()
+        order = self.app.tree.get_children()
+        with (
+            patch.object(self.app.tree, 'item', wraps=self.app.tree.item) as update_item,
+            patch.object(self.app.tree, 'set_children', wraps=self.app.tree.set_children) as reorder,
+        ):
+            self.app.refresh()
+            update_item.assert_not_called()
+            reorder.assert_not_called()
+            self.engine.schedule(second, time.time() + 60)
+            self.app.refresh()
+            self.assertEqual(update_item.call_args.args, (second,))
+            self.assertEqual(update_item.call_count, 1)
+            self.assertEqual(self.app.tree.get_children(), order)
+            self.assertEqual(self.app.tree.selection(), (first,))
+
     def test_compact_layout_detail_and_navigation(self):
         self.root.geometry('1000x650');self.root.update()
         for lang in ('en','vi'):

@@ -1,6 +1,7 @@
 """VietFetch desktop preview with a real HTTP engine (Tkinter)."""
 from __future__ import annotations
 import argparse
+from collections import Counter
 import os
 import platform
 import subprocess
@@ -191,6 +192,7 @@ class App:
         for name,width,minw in zip(cols,[180,125,93,108,90,75],[105,96,83,100,75,70]):
             self.tree.heading(name,text=self.t(name)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status') else 'e')
         scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
+        self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
         self.empty=ttk.Label(table,text=self.t('empty'),style='Muted.TLabel',wraplength=450); self.empty.pack(anchor='w',pady=10)
         actions=ttk.Frame(table); actions.pack(side='bottom',fill='x',pady=(6,0),before=frame)
@@ -242,9 +244,9 @@ class App:
     def set_filter(self,key): self.filter=key; self.refresh()
     def toggle_theme(self): self.theme='dark' if self.theme=='light' else 'light'; self.build()
     def toggle_language(self): self.lang='en' if self.lang=='vi' else 'vi'; self.build()
-    def matches(self,r):
+    def matches(self,r,search):
         st=r['state']; f=self.filter
-        return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and self.search.get().casefold() in r['name'].casefold()
+        return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and search in r['name'].casefold()
     def refresh(self):
         rows=self.engine.list(); self.current={r['id']:r for r in rows}
         self.group_values=[None,'']+sorted({r['queue_name'] for r in rows if r['queue_name']},key=str.casefold)
@@ -255,22 +257,48 @@ class App:
         self.group_action_button.configure(state='normal' if self.queue_filter is not None else 'disabled')
         cap=self.engine.settings()['global_limit']
         self.footer.config(text=f"{self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
-        self.summary.config(text=f"{len(rows)} {self.t('all')}   ·   {sum(r['state'] in ACTIVE and r['state']!='queued' for r in rows)} {self.t('active')}   ·   {sum(r['state']=='completed' for r in rows)} {self.t('completed')}")
-        for k,b in self.nav.items():
-            count=sum(self.state_matches(k,r['state']) for r in rows)
-            b.configure(text=f'{self.t(k)}  {count}',style='Nav.Primary.TButton' if k==self.filter else 'Nav.TButton')
-        visible=[r for r in rows if self.matches(r)]; existing=set(self.tree.get_children()); ids={r['id'] for r in visible}
-        for id in existing-ids: self.tree.delete(id)
-        for i,r in enumerate(visible):
-            total=r['total']; n=r['downloaded']; speed=r.get('speed',0) if r['state']=='downloading' else 0
-            pct='100%' if r['state']=='completed' else f'{min(100,n*100/total):.1f}%' if total else '—'
-            v=(r['name'],self.status(r['state']),pct,human(total),human(speed)+'/s' if speed else '—',eta((total-n)/speed) if speed and total is not None else '—')
-            if r['id'] in existing: self.tree.item(r['id'],values=v); self.tree.move(r['id'],'',i)
-            else: self.tree.insert('',i,iid=r['id'],values=v)
-        if visible: self.empty.pack_forget()
-        else: self.empty.pack(anchor='w',pady=6,before=self.table_frame)
-        if self.selected in ids: self.tree.selection_set(self.selected)
-        else: self.selected=None
+        state_counts = Counter(row['state'] for row in rows)
+        active = sum(count for state, count in state_counts.items() if self.state_matches('active', state))
+        self.summary.config(text=f"{len(rows)} {self.t('all')}   ·   {active} {self.t('active')}   ·   {state_counts['completed']} {self.t('completed')}")
+        for key, button in self.nav.items():
+            count = sum(total for state, total in state_counts.items() if self.state_matches(key, state))
+            button.configure(text=f'{self.t(key)}  {count}', style='Nav.Primary.TButton' if key == self.filter else 'Nav.TButton')
+        search = self.search.get().casefold()
+        visible = [row for row in rows if self.matches(row, search)]
+        order = tuple(row['id'] for row in visible)
+        existing = self.tree.get_children()
+        ids = set(order)
+        stale = set(existing) - ids
+        if stale:
+            self.tree.delete(*stale)
+        displayed = {}
+        for row in visible:
+            download_id = row['id']
+            total = row['total']
+            n = row['downloaded']
+            speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
+            pct = '100%' if row['state'] == 'completed' else f'{min(100, n * 100 / total):.1f}%' if total else '—'
+            values = (
+                row['name'], self.status(row['state']), pct, human(total),
+                human(speed) + '/s' if speed else '—',
+                eta((total - n) / speed) if speed and total is not None else '—',
+            )
+            displayed[download_id] = values
+            if download_id not in self.rendered_rows:
+                self.tree.insert('', 'end', iid=download_id, values=values)
+            elif self.rendered_rows[download_id] != values:
+                self.tree.item(download_id, values=values)
+        if existing != order and self.tree.get_children() != order:
+            self.tree.set_children('', *order)
+        self.rendered_rows = displayed
+        if visible:
+            self.empty.pack_forget()
+        elif not self.empty.winfo_manager():
+            self.empty.pack(anchor='w', pady=6, before=self.table_frame)
+        if self.selected not in ids:
+            self.selected = None
+        elif self.tree.selection() != (self.selected,):
+            self.tree.selection_set(self.selected)
         self.update_detail()
     def on_select(self,event=None):
         sel=self.tree.selection(); self.selected=sel[0] if sel else None; self.update_detail()
