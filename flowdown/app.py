@@ -101,7 +101,11 @@ class App:
         ttk.Button(side,text=self.t('settings'),style='Nav.TButton',command=self.settings_dialog).pack(fill='x',pady=2)
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
-        self.side_version=ttk.Label(side,text='v0.8.0 · PRE-ALPHA',style='Side.TLabel',font=('TkDefaultFont',8)); self.side_version.pack(anchor='w',pady=(8,0))
+        self.side_version = ttk.Label(
+            side, text='v0.8.0 · PRE-ALPHA', style='Side.TLabel',
+            font=('TkDefaultFont', 8), padding=(0, 2),
+        )
+        self.side_version.pack(anchor='w', pady=(8, 0))
         main=ttk.Frame(base,padding=(22,20,20,14)); main.pack(side='left',fill='both',expand=True)
         top=ttk.Frame(main); top.pack(fill='x')
         ttk.Label(top,text=self.t('downloads'),style='Heading.TLabel').pack(side='left')

@@ -164,6 +164,9 @@ class TestDesktop(unittest.TestCase):
             if self.app.lang!=lang:self.app.toggle_language();self.root.update()
             self.assertGreaterEqual(self.app.detail_panel.winfo_width(),245)
             for x in (self.app.language_button,self.app.side_version,self.app.category_combo,self.app.group_combo,self.app.group_action_button,*self.app.buttons.values()):
-                self.assertGreater(x.winfo_width(),1);self.assertGreater(x.winfo_height(),15)
+                with self.subTest(language=lang, widget=str(x), kind=x.winfo_class()):
+                    self.assertTrue(x.winfo_ismapped())
+                    self.assertGreater(x.winfo_width(), 1)
+                    self.assertGreater(x.winfo_height(), 15)
                 self.assertLessEqual(x.winfo_rootx()+x.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
                 self.assertLessEqual(x.winfo_rooty()+x.winfo_height(),self.root.winfo_rooty()+self.root.winfo_height())
