@@ -13,8 +13,6 @@ from time import monotonic, sleep
 import tkinter as tk
 from tkinter import ttk
 
-from playwright.sync_api import expect, sync_playwright
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'tests')]
 from flowdown.app import App
@@ -65,7 +63,7 @@ def registration(tmp, args, cleanup):
         library = home/'Library/Application Support/FlowDown'
     else:
         library = data/'FlowDown'
-    browser = 'chrome' if args.host else 'chromium'
+    browser = 'firefox' if args.firefox else 'chrome' if args.host else 'chromium'
     cmd = ([str(args.host.resolve()), '--register-browser', browser] if args.host
            else [sys.executable, str(ROOT/'tools/register_browser.py'), browser])
 
@@ -76,43 +74,74 @@ def registration(tmp, args, cleanup):
     cleanup.callback(run_registration, '--remove', '--apply')
     manifest, registry = location(browser, home=home, data=library, config=config)
     profile = tmp/'profile'
-    if not registry:
+    if not registry and not args.firefox:
         profile_hosts = profile/'NativeMessagingHosts'
         profile_hosts.mkdir(parents=True)
         shutil.copyfile(manifest, profile_hosts/(HOST+'.json'))
     return env, library, profile
 
 
-def verify(page, app, engine, server, target):
-    def check_status(expected):
-        page.get_by_role('button', name='Check connection').click()
-        expect(page.locator('#status')).to_contain_text(expected)
+class ChromePopup:
+    def __init__(self, page):
+        self.page = page
 
-    def offer(value, expected):
-        page.locator('#url').fill(value)
-        page.get_by_role('button', name='Review in VietFetch').click()
-        expect(page.locator('#status')).to_contain_text(expected)
+    def expect_title(self):
+        from playwright.sync_api import expect
+        expect(self.page.locator('h1')).to_have_text('VietFetch')
 
+    def click(self, button_id, expected, url=None):
+        from playwright.sync_api import expect
+        if url is not None:
+            self.page.locator('#url').fill(url)
+        self.page.locator('#' + button_id).click()
+        expect(self.page.locator('#status')).to_contain_text(expected)
+
+
+class FirefoxPopup:
+    def __init__(self, driver):
+        self.driver = driver
+
+    def expect_title(self):
+        from selenium.webdriver.common.by import By
+        assert self.driver.find_element(By.TAG_NAME, 'h1').text == 'VietFetch'
+
+    def click(self, button_id, expected, url=None):
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support import expected_conditions as condition
+        from selenium.webdriver.support.wait import WebDriverWait
+
+        if url is not None:
+            field = self.driver.find_element(By.ID, 'url')
+            field.clear()
+            field.send_keys(url)
+        self.driver.find_element(By.ID, button_id).click()
+        WebDriverWait(self.driver, 12).until(
+            condition.text_to_be_present_in_element((By.ID, 'status'), expected),
+            message=f'Expected {expected!r}; status was {self.driver.find_element(By.ID, "status").text!r}',
+        )
+
+
+def verify(popup, app, engine, server, target):
     def review():
         wait_gui(app.root, lambda: dialog(app.root, 'Review browser link'), 'review link')
         return dialog(app.root, 'Review browser link')
 
-    expect(page.locator('h1')).to_have_text('VietFetch')
-    check_status('Open VietFetch')
+    popup.expect_title()
+    popup.click('check', 'Open VietFetch')
     handoff(app, True)
-    check_status('Connected. You can send a link.')
+    popup.click('check', 'Connected. You can send a link.')
     print('Browser native messaging connects only after desktop opt-in.', flush=True)
 
     url = f'http://127.0.0.1:{server.server_port}/file'
-    offer('file:///fixture.txt', 'direct HTTP(S)')
+    popup.click('send', 'direct HTTP(S)', 'file:///fixture.txt')
     assert not engine.list() and not server.requested
-    offer(url, 'Link received.')
+    popup.click('send', 'Link received.', url)
     button(review(), 'Cancel').invoke()
     app.root.update()
     assert not engine.list() and not server.requested
     print('Unsupported links and cancelled requests never start a download.', flush=True)
 
-    offer(url, 'Link received.')
+    popup.click('send', 'Link received.', url)
     window = review()
     entries = [widget for widget in descendants(window) if isinstance(widget, ttk.Entry)]
     assert entries[0].get() == url and entries[1].get() == ''
@@ -127,14 +156,57 @@ def verify(page, app, engine, server, target):
     print(f'Confirmed transfer matched the fixture SHA-256 {SHA}.', flush=True)
 
     handoff(app, False)
-    check_status('Open VietFetch')
+    popup.click('check', 'Open VietFetch')
     print('Disabling handoff invalidates the browser connection.', flush=True)
+
+
+def firefox_popup(folder, env, cleanup):
+    import json
+    from uuid import uuid4
+
+    from selenium.webdriver import Firefox, FirefoxOptions
+    from selenium.webdriver.firefox.service import Service
+
+    extension_uuid = str(uuid4())
+    archive = Path(shutil.make_archive(str(folder/'vietfetch-firefox'), 'zip', ROOT/'browser/firefox'))
+    extension = archive.rename(archive.with_suffix('.xpi'))
+    options = FirefoxOptions()
+    options.add_argument('-headless')
+    options.set_preference('extensions.webextensions.uuids', json.dumps({
+        extension_id('firefox'): extension_uuid,
+    }))
+    driver = Firefox(options=options, service=Service(env=env))
+    cleanup.callback(driver.quit)
+    assert driver.install_addon(str(extension), temporary=True) == extension_id('firefox')
+    driver.get(f'moz-extension://{extension_uuid}/popup.html')
+    return FirefoxPopup(driver)
+
+
+def chrome_popup(profile, env, executable, cleanup):
+    from playwright.sync_api import sync_playwright
+
+    extension = str(ROOT/'browser/chromium')
+    playwright = cleanup.enter_context(sync_playwright())
+    context = playwright.chromium.launch_persistent_context(
+        str(profile), executable_path=executable, headless=False,
+        env=env, chromium_sandbox=True, timeout=30_000, args=[
+            '--disable-extensions-except='+extension, '--load-extension='+extension,
+            '--disable-background-networking', '--disable-sync',
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+        ],
+    )
+    cleanup.callback(context.close)
+    page = context.new_page()
+    page.set_default_timeout(12_000)
+    page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
+    return ChromePopup(page)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', type=Path, help='Built VietFetch console host')
     parser.add_argument('--browser-executable', type=Path, help='Override Playwright Chrome for Testing')
+    parser.add_argument('--firefox', action='store_true', help='Test the Firefox extension using Selenium')
     args = parser.parse_args()
     if sys.platform in ('win32', 'darwin'):
         if not args.host or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
@@ -159,23 +231,9 @@ def main():
             app = App(root, engine, 'en', 'light')
             root.update()
 
-            extension = str(ROOT/'browser/chromium')
-            with sync_playwright() as playwright:
-                context = playwright.chromium.launch_persistent_context(
-                    str(profile), executable_path=args.browser_executable, headless=False,
-                    env=env, chromium_sandbox=True, timeout=30_000, args=[
-                        '--disable-extensions-except='+extension, '--load-extension='+extension,
-                        '--disable-background-networking', '--disable-sync',
-                        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
-                    ],
-                )
-                try:
-                    page = context.new_page()
-                    page.set_default_timeout(12_000)
-                    page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
-                    verify(page, app, engine, server, folder/'verified.bin')
-                finally:
-                    context.close()
+            popup = (firefox_popup(folder, env, cleanup) if args.firefox
+                     else chrome_popup(profile, env, args.browser_executable, cleanup))
+            verify(popup, app, engine, server, folder/'verified.bin')
     print('Real browser acceptance passed.', flush=True)
 
 
