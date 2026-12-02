@@ -135,6 +135,7 @@ python -m vietfetch --smoke-test ./new-smoke-report.json
 ## Hạn chế / quyết định kỹ thuật
 
 - Bản tham chiếu Python/Tkinter được chọn vì môi trường triển khai chưa có Rust/Cargo. Mục tiêu sản phẩm cuối vẫn là Tauri 2 + Rust + React như đặc tả v0.1, cần port engine và tái chạy bộ kiểm thử tương đương.
+- **Ứng dụng → Kiểm tra bản cập nhật** kiểm tra các bản phát hành của VietFetch trên GitHub. Có thể bật kiểm tra khi mở ứng dụng. Khi có phiên bản mới, VietFetch hỏi trước khi mở trang phát hành.
 - Trên Windows/macOS, chọn một lượt tải rồi mở **Ứng dụng → URL đã lưu bảo mật** để lưu URL hiện tại trong Credential Manager hoặc Keychain. Có thể dùng URL đã lưu để tải tiếp sau khi mở lại ứng dụng, hoặc xóa URL khỏi kho. VietFetch chỉ đọc URL đã lưu khi bạn chọn tải tiếp bằng URL đó.
 - Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích v0.6 chuyển URL chủ động; chưa chặn trình tải mặc định của trình duyệt. Scheduler một lần và nhóm/ưu tiên đã hoạt động, chưa có lịch lặp hoặc lịch theo nhóm; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, cooldown qua restart còn pending.
 - URL đầy đủ không ghi vào SQLite; origin rút gọn, hash của URL hiệu lực và ETag được lưu để đối chiếu. Không dùng đây như kho thông tin bí mật, vì metadata, tên file và đường dẫn vẫn lưu cục bộ. Sau restart phải nhập URL lại.

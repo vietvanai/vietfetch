@@ -5,12 +5,16 @@ import os
 import platform
 import subprocess
 import sys
+import webbrowser
 import threading
+from queue import Empty, SimpleQueue
 import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
+from . import __version__
 from .tray import Tray
+from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
 from .batch import preview_batch
 from .schedule import parse_time, format_time, suggested_start
@@ -59,6 +63,17 @@ WORDS['en'].update({
     'source_save': 'Save current URL', 'source_forget': 'Forget saved URL', 'source_resume': 'Resume with saved URL',
 })
 
+WORDS['vi'].update({
+    'update_check': 'Kiểm tra bản cập nhật', 'update_auto': 'Kiểm tra cập nhật khi mở ứng dụng',
+    'update_found': 'Đã có VietFetch {version}. Mở trang phát hành trên GitHub?',
+    'update_current': 'Chưa có bản VietFetch mới hơn.', 'update_error': 'Không thể kiểm tra cập nhật. Vui lòng thử lại.',
+})
+WORDS['en'].update({
+    'update_check': 'Check for updates', 'update_auto': 'Check for updates at startup',
+    'update_found': 'VietFetch {version} is available. Open its GitHub release page?',
+    'update_current': 'There is no newer VietFetch release.', 'update_error': 'Could not check for updates. Please try again.',
+})
+
 from .storage import app_data
 from .browser_bridge import BrowserBridge
 from .categories import CATEGORIES, category_for
@@ -80,6 +95,10 @@ class App:
     def __init__(self,root,engine,lang='vi',theme='light'):
         self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title('VietFetch 0.8'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
+        self.update_queue = SimpleQueue()
+        self.update_pending = False
+        self.update_interactive = False
+        self.update_auto = tk.BooleanVar(self.root, value=self.engine.automatic_update_check())
         self.tray = None
         self.tray_ready = False
         self.tray_started = 0
@@ -92,7 +111,10 @@ class App:
             # Native bundle icon remains available on Tk builds without wm iconphoto.
             pass
         self.root.bind_all('<Control-n>',lambda e:self.add_dialog()); self.root.bind_all('<Command-n>',lambda e:self.add_dialog())
-        self.build(); self.root.after(150,self.poll)
+        self.build()
+        self.root.after(150, self.poll)
+        if self.update_auto.get():
+            self.root.after(1200, lambda: self.check_updates(interactive=False))
     def t(self,key): return WORDS[self.lang].get(key,key)
     def status(self,state): return self.t('probe' if state=='probing' else state)
     def build(self):
@@ -126,6 +148,10 @@ class App:
             app_menu = tk.Menu(menu, tearoff=False)
             app_menu.add_command(label=self.t('source_vault'), command=self.vault_dialog)
             app_menu.add_command(label=self.t('tray_hide'), command=self.hide_to_tray)
+            app_menu.add_separator()
+            app_menu.add_command(label=self.t('update_check'), command=self.check_updates)
+            app_menu.add_checkbutton(label=self.t('update_auto'), variable=self.update_auto, command=self.save_update_preference)
+            app_menu.add_separator()
             app_menu.add_command(label=self.t('tray_quit'), command=self.close)
             menu.add_cascade(label=self.t('app_menu'), menu=app_menu)
             self.root.configure(menu=menu)
@@ -263,6 +289,52 @@ class App:
         previous=self.detail.get('1.0','end-1c')
         if previous==text:return
         pos=self.detail.yview()[0]; self.detail.configure(state='normal'); self.detail.delete('1.0','end'); self.detail.insert('1.0',text); self.detail.configure(state='disabled'); self.detail.yview_moveto(pos)
+    def save_update_preference(self):
+        value = self.update_auto.get()
+        try:
+            self.engine.set_automatic_update_check(value)
+        except DownloadError:
+            self.update_auto.set(not value)
+            messagebox.showerror('VietFetch', self.t('update_error'), parent=self.root)
+
+    def check_updates(self, interactive=True):
+        if self.closing:
+            return
+        self.update_interactive |= interactive
+        if self.update_pending:
+            return
+        self.update_pending = True
+
+        def fetch():
+            try:
+                # The current VietFetch preview is on the beta channel.
+                release = check_release(__version__, preview=True)
+            except (OSError, ValueError, RecursionError):
+                self.update_queue.put((False, None))
+            else:
+                self.update_queue.put((True, release))
+
+        threading.Thread(target=fetch, name='VietFetchUpdateCheck', daemon=True).start()
+
+    def _poll_updates(self):
+        if self.root.state() == 'withdrawn' or any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children()):
+            return
+        try:
+            ok, release = self.update_queue.get_nowait()
+        except Empty:
+            return
+        self.update_pending = False
+        interactive, self.update_interactive = self.update_interactive, False
+        if ok and release:
+            prompt = self.t('update_found').format(version=release.tag)
+            if messagebox.askyesno('VietFetch', prompt, parent=self.root):
+                webbrowser.open_new_tab(release.url)
+        elif interactive:
+            if ok:
+                messagebox.showinfo('VietFetch', self.t('update_current'), parent=self.root)
+            else:
+                messagebox.showerror('VietFetch', self.t('update_error'), parent=self.root)
+
     def vault_dialog(self):
         if self.closing:
             return
@@ -371,6 +443,7 @@ class App:
         if self.closing: return
         self._poll_tray()
         if self.closing: return
+        self._poll_updates()
         if self.root.state() != 'withdrawn':
             self.refresh()
         if self.bridge and not any(isinstance(w,tk.Toplevel) for w in self.root.winfo_children()):

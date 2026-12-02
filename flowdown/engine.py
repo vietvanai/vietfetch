@@ -403,6 +403,18 @@ class Engine:
                     self.retry_deadlines.pop(row['id'],None)
                     self._set(row['id'],state='error',retry_at=None,error='Automatic retry disabled or retry budget reduced.')
 
+    def automatic_update_check(self):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM settings WHERE key='auto_check_updates'").fetchone()
+            return row is not None and row['value'] == 1
+
+    def set_automatic_update_check(self, enabled):
+        try:
+            with self.lock, self.db:
+                self.db.execute("INSERT OR REPLACE INTO settings VALUES ('auto_check_updates', ?)", (int(enabled),))
+        except sqlite3.Error:
+            raise DownloadError('Could not save the update preference.') from None
+
     def set_queue(self, id, queue_name, priority):
         queue_name = queue_name.strip()
         if len(queue_name) > 40 or any(ord(c)<32 for c in queue_name): raise DownloadError('Queue name must be 40 characters or fewer, without control characters.')
