@@ -184,7 +184,9 @@ def firefox_popup(folder, env, cleanup):
     extension = archive.rename(archive.with_suffix('.xpi'))
     options = FirefoxOptions()
     options.add_argument('-headless')
-    driver = Firefox(options=options, service=Service(env=env))
+    # Firefox treats extension pages as privileged browser UI. The driver is
+    # bound to the disposable runner and opened only with this fixture.
+    driver = Firefox(options=options, service=Service(service_args=['--allow-system-access'], env=env))
     cleanup.callback(driver.quit)
     original_tabs = set(driver.window_handles)
     assert driver.install_addon(str(extension), temporary=True) == extension_id('firefox')
@@ -222,6 +224,8 @@ def main():
     parser.add_argument('--browser-executable', type=Path, help='Override Playwright Chrome for Testing')
     parser.add_argument('--firefox', action='store_true', help='Test the Firefox extension using Selenium')
     args = parser.parse_args()
+    if args.firefox and os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        parser.error('Firefox extension UI automation requires a disposable hosted runner.')
     if sys.platform in ('win32', 'darwin'):
         if not args.host or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
             parser.error('Native acceptance needs a built host and a disposable hosted runner.')
