@@ -46,6 +46,19 @@ WORDS['en'].update({
     'tray_error': 'Could not open the system tray. VietFetch remains open.',
 })
 
+WORDS['vi'].update({
+    'source_vault': 'URL đã lưu bảo mật', 'source_select': 'Chọn một lượt tải trước.',
+    'source_vault_hint': 'Chỉ lưu URL khi bạn chọn Lưu URL hiện tại. VietFetch sẽ dùng kho bảo mật của hệ điều hành.',
+    'source_saved': 'Đã yêu cầu lưu URL cho lượt tải này.', 'source_unsaved': 'Chưa lưu URL.',
+    'source_save': 'Lưu URL hiện tại', 'source_forget': 'Quên URL đã lưu', 'source_resume': 'Tải tiếp bằng URL đã lưu',
+})
+WORDS['en'].update({
+    'source_vault': 'Protected source URL', 'source_select': 'Select a download first.',
+    'source_vault_hint': 'Select Save current URL to keep this download source in the operating system vault.',
+    'source_saved': 'This download has a saved source entry.', 'source_unsaved': 'No source saved.',
+    'source_save': 'Save current URL', 'source_forget': 'Forget saved URL', 'source_resume': 'Resume with saved URL',
+})
+
 from .storage import app_data
 from .browser_bridge import BrowserBridge
 from .categories import CATEGORIES, category_for
@@ -111,6 +124,7 @@ class App:
         if sys.platform in ('win32', 'darwin'):
             menu = tk.Menu(self.root, tearoff=False)
             app_menu = tk.Menu(menu, tearoff=False)
+            app_menu.add_command(label=self.t('source_vault'), command=self.vault_dialog)
             app_menu.add_command(label=self.t('tray_hide'), command=self.hide_to_tray)
             app_menu.add_command(label=self.t('tray_quit'), command=self.close)
             menu.add_cascade(label=self.t('app_menu'), menu=app_menu)
@@ -249,6 +263,58 @@ class App:
         previous=self.detail.get('1.0','end-1c')
         if previous==text:return
         pos=self.detail.yview()[0]; self.detail.configure(state='normal'); self.detail.delete('1.0','end'); self.detail.insert('1.0',text); self.detail.configure(state='disabled'); self.detail.yview_moveto(pos)
+    def vault_dialog(self):
+        if self.closing:
+            return
+        download_id = self.selected
+        if download_id is None:
+            messagebox.showinfo('VietFetch', self.t('source_select'), parent=self.root)
+            return
+        window = self.dialog(self.t('source_vault'), 560, 275)
+        frame = ttk.Frame(window, padding=20)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text=self.current[download_id]['name'], wraplength=500).pack(anchor='w')
+        ttk.Label(frame, text=self.t('source_vault_hint'), wraplength=500).pack(anchor='w', pady=12)
+        status = ttk.Label(frame, wraplength=500)
+        status.pack(anchor='w')
+        buttons = ttk.Frame(frame)
+        buttons.pack(side='bottom', fill='x')
+
+        def update():
+            row = self.engine._get(download_id)
+            saved = bool(row['saved_source'])
+            status.configure(text=self.t('source_saved' if saved else 'source_unsaved'))
+            save.configure(state='normal' if self.engine.has_source(download_id) else 'disabled')
+            forget.configure(state='normal' if saved else 'disabled')
+            resume.configure(state='normal' if saved and row['state'] in ('needs_link', 'paused', 'error') else 'disabled')
+
+        def act(operation):
+            try:
+                operation(download_id)
+                update()
+                self.refresh()
+            except (DownloadError, ValueError, OSError) as exc:
+                status.configure(text=str(exc))
+
+        def resume_saved():
+            row = self.engine._get(download_id)
+            if row['scheduled_at'] is not None and not messagebox.askyesno(
+                'VietFetch', self.t('schedule_manual'), parent=window,
+            ):
+                return
+            if row['mode'] == 'single' and row['downloaded'] and not messagebox.askyesno(
+                'VietFetch', self.t('single_note'), parent=window,
+            ):
+                return
+            act(self.engine.resume_from_vault)
+
+        save = ttk.Button(buttons, text=self.t('source_save'), command=lambda: act(self.engine.remember_source))
+        forget = ttk.Button(buttons, text=self.t('source_forget'), command=lambda: act(self.engine.forget_source))
+        resume = ttk.Button(buttons, text=self.t('source_resume'), command=resume_saved)
+        for button in (save, forget, resume):
+            button.pack(side='left', padx=(0, 5))
+        update()
+
     def hide_to_tray(self):
         if self.closing:
             return

@@ -21,6 +21,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from .vault import SourceVault
 from .schedule import validate_window
 
 CHUNK = 128 * 1024
@@ -309,14 +310,15 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER')):
+        for col, spec in (('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
         self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
         self._recover_publications()
         self.db.execute("UPDATE downloads SET state='needs_link', error='Re-enter the source URL to resume safely.', retry_at=NULL, retry_count=0 WHERE state IN ('queued','probing','downloading','pausing','verifying','paused','error','needs_link','scheduled','retry_wait')")
         self.db.commit()
-        self.urls = {}  # private URL only in memory, never in DB/export
+        self.urls = {}  # Private URLs are never written to this database.
+        self.vault = SourceVault()
         self.workers = {}
         self.stops = {}
         self.progress = {}
@@ -577,6 +579,39 @@ class Engine:
             self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
             self._dispatch()
 
+    def remember_source(self, id):
+        with self.lock:
+            if self.closed:
+                raise DownloadError('VietFetch is closing.')
+            row = self._get(id)
+            url = self.urls.get(id)
+            if not url:
+                raise DownloadError('Re-enter the source before saving it.')
+            # Persist cleanup metadata before writing the secret. After an
+            # interruption, a missing vault item is handled like an expired link.
+            if not row['saved_source']:
+                self._set(id, saved_source=1)
+            self.vault.save(id, url)
+
+    def forget_source(self, id):
+        with self.lock:
+            if self._get(id)['saved_source']:
+                self.vault.delete(id)
+                self._set(id, saved_source=0)
+
+    def resume_from_vault(self, id):
+        with self.lock:
+            if self.closed:
+                raise DownloadError('VietFetch is closing.')
+            row = self._get(id)
+            if not row['saved_source'] or id in self.workers or row['state'] == 'completed':
+                raise DownloadError('No saved source is available for this download.')
+            url = self.vault.read(id)
+            if url is None:
+                self._set(id, saved_source=0)
+                raise DownloadError('The saved source is missing. Re-enter the download URL.')
+            self.resume(id, url)
+
     def _workdir(self, row):
         return Path(row['target']).parent / ('.flowdown-' + row['id'])
 
@@ -587,6 +622,7 @@ class Engine:
             row = self._get(id)
             work = self._workdir(row)
             if work.is_symlink(): raise DownloadError('Unexpected partial directory; remove manually.')
+            self.forget_source(id)
             if work.exists(): shutil.rmtree(work)
             self.db.execute('DELETE FROM downloads WHERE id=?',(id,)); self.db.commit()
             self.urls.pop(id,None); self.progress.pop(id,None); self.retry_deadlines.pop(id,None)

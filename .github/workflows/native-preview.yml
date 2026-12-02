@@ -34,14 +34,14 @@ jobs:
         env:
           TARGET_ARCH: ${{ matrix.architecture }}
         run: python tools/check_target.py
+      - name: Install desktop native dependencies
+        run: python -m pip install -r requirements-desktop.txt
       - name: Engine, scheduler, storage and browser regression gates
         run: python tools/run_release_tests.py
       - name: Desktop tests (required)
         run: python -m unittest discover -s tests -p test_ui.py -v
       - name: Install packaging tool
         run: python -m pip install pyinstaller==6.12.0
-      - name: Install desktop tray and image dependencies
-        run: python -m pip install -r requirements-desktop.txt
       - name: Build unsigned native preview
         run: python tools/build_preview.py
       - name: Verify native app and host (required)
