@@ -96,6 +96,7 @@ class App:
     def __init__(self,root,engine,lang='vi',theme='light'):
         self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title('VietFetch 0.8'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
+        self.poll_after = self.update_after = None
         self.update_queue = SimpleQueue()
         self.update_pending = False
         self.update_interactive = False
@@ -104,7 +105,7 @@ class App:
         self.tray_ready = False
         self.tray_started = 0
         self.root.protocol('WM_DELETE_WINDOW',self.close)
-        self.root.bind('<Destroy>', self._destroy_bridge, add='+')
+        self.root.bind('<Destroy>', self._on_destroy, add='+')
         self.window_icon=tk.PhotoImage(master=self.root,file=str(ASSETS/'icon-64.png'))
         try:
             self.root.iconphoto(True,self.window_icon)
@@ -113,9 +114,8 @@ class App:
             pass
         self.root.bind_all('<Control-n>',lambda e:self.add_dialog()); self.root.bind_all('<Command-n>',lambda e:self.add_dialog())
         self.build()
-        self.root.after(150, self.poll)
-        if self.update_auto.get():
-            self.root.after(1200, lambda: self.check_updates(interactive=False))
+        self.poll_after = self.root.after(150, self.poll)
+        self.update_after = self.root.after(1200, self._check_updates_at_startup) if self.update_auto.get() else None
     def t(self,key): return WORDS[self.lang].get(key,key)
     def status(self,state): return self.t('probe' if state=='probing' else state)
     def build(self):
@@ -325,6 +325,11 @@ class App:
             self.update_auto.set(not value)
             messagebox.showerror('VietFetch', self.t('update_error'), parent=self.root)
 
+    def _check_updates_at_startup(self):
+        self.update_after = None
+        if self.update_auto.get():
+            self.check_updates(interactive=False)
+
     def check_updates(self, interactive=True):
         if self.closing:
             return
@@ -468,6 +473,7 @@ class App:
             self._tray_failed()
 
     def poll(self):
+        self.poll_after = None
         if self.closing: return
         self._poll_tray()
         if self.closing: return
@@ -478,7 +484,7 @@ class App:
             url=self.bridge.take()
             if url is not None:
                 self.root.deiconify(); self.root.lift(); self.add_dialog(initial_url=url)
-        self.root.after(400,self.poll)
+        self.poll_after = self.root.after(400, self.poll)
     def action(self,fn):
         if self.closing:return
         try: fn(); self.refresh()
@@ -503,8 +509,11 @@ class App:
         if self.bridge is not None:
             bridge,self.bridge=self.bridge,None
             bridge.close()
-    def _destroy_bridge(self,event):
+    def _on_destroy(self, event):
         if event.widget is self.root:
+            for callback in (self.poll_after, self.update_after):
+                if callback is not None:
+                    self.root.after_cancel(callback)
             self._stop_tray()
             self._stop_bridge()
     def browser_dialog(self):
