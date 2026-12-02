@@ -9,7 +9,10 @@ if (ROOT/'dist').exists():
     raise SystemExit('Move the existing dist directory out of the project before a clean build.')
 icon = ASSETS/'VietFetch.ico' if sys.platform == 'win32' else ROOT/'branding/icons/icon-1024.png'
 cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
-if sys.platform=='darwin': cmd+=['--osx-bundle-identifier','com.vietfetch.downloadmanager']
+if sys.platform == 'darwin':
+    cmd += ['--osx-bundle-identifier', 'com.vietfetch.downloadmanager', '--hidden-import', 'pystray._darwin']
+else:
+    cmd += ['--hidden-import', 'pystray._win32']
 subprocess.run(cmd+[str(ROOT/'launch.py')],cwd=ROOT,check=True)
 # Keep native messaging stdout binary and separate from the windowed app.
 host_cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--console', '--onedir', '--name', 'VietFetchHost']

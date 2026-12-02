@@ -26,16 +26,16 @@ Windows ARM64, macOS 13/14, Windows client OS acceptance and notarized releases 
 
 ## Manual native build
 
-Use Python 3.12 and Tk, an empty `dist/` and `release-out/` path (move any previous output away; do not delete data folders), and Inno Setup 6 plus WiX CLI 5.0.2 on Windows. On macOS use system `hdiutil` and install `pillow==12.2.0` for the bundled icon.
+Use Python 3.12 and Tk, an empty `dist/` and `release-out/` path (move any previous output away; do not delete data folders), and Inno Setup 6 plus WiX CLI 5.0.2 on Windows. On macOS use system `hdiutil`. Install the desktop dependencies on both platforms.
 
 ```bash
 python tools/check_target.py
 python tools/run_release_tests.py
 python -m unittest discover -s tests -p test_ui.py -v
-python -m pip install pyinstaller==6.12.0
+python -m pip install pyinstaller==6.12.0 -r requirements-desktop.txt
 python tools/build_preview.py
 python tools/smoke_preview.py
 python tools/package_native.py
 ```
 
-`tools/verify_package.py` is restricted to GitHub-hosted runners. For personal test devices, follow RELEASE_CHECKLIST.md and PREVIEW_NOTICE.txt, and use an isolated profile. Do not disable operating-system security or use unsigned previews as public releases. The native host and browser extensions are included; registration remains manual. Before uninstall/move, unregister any previously installed browser host using the documented exact registration parameters. Existing data remain in the legacy FlowDown library. System tray, Credential Vault, updater, signing and production Rust/Tauri migration remain pending.
+`tools/verify_package.py` is restricted to GitHub-hosted runners. For personal test devices, follow RELEASE_CHECKLIST.md and PREVIEW_NOTICE.txt, and use an isolated profile. Do not disable operating-system security or use unsigned previews as public releases. The native host and browser extensions are included; registration remains manual. Before uninstall/move, unregister any previously installed browser host using the documented exact registration parameters. Existing data remain in the legacy FlowDown library. Native package smoke exercises hiding to the tray and restoring the window. Credential Vault, updater, signing and production Rust/Tauri migration remain pending.

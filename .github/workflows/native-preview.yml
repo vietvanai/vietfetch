@@ -40,9 +40,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_ui.py -v
       - name: Install packaging tool
         run: python -m pip install pyinstaller==6.12.0
-      - name: Install macOS icon conversion dependency
-        if: runner.os == 'macOS'
-        run: python -m pip install pillow==12.2.0
+      - name: Install desktop tray and image dependencies
+        run: python -m pip install -r requirements-desktop.txt
       - name: Build unsigned native preview
         run: python tools/build_preview.py
       - name: Verify native app and host (required)

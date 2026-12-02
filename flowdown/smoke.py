@@ -2,6 +2,8 @@
 import json
 import platform
 import tempfile
+import time
+import sys
 from pathlib import Path
 from . import __version__
 
@@ -31,7 +33,27 @@ def run(report):
                     raise RuntimeError('Packaged icon or logo missing.')
                 if app.theme != 'dark' or app.lang != 'vi':
                     raise RuntimeError('Theme or language switch failed.')
-                result.update(ok=True, checks=['tk_window','sqlite_isolated','paused_record','brand_assets','theme','locale'])
+                checks = ['tk_window', 'sqlite_isolated', 'paused_record', 'brand_assets', 'theme', 'locale']
+                if sys.platform in ('win32', 'darwin'):
+                    # The real platform backend must create an icon before hiding the app.
+                    def fail_tray():
+                        raise RuntimeError('Native tray startup failed.')
+
+                    app._tray_failed = fail_tray
+                    app.hide_to_tray()
+                    deadline = time.monotonic() + 3
+                    while not app.tray_ready and time.monotonic() < deadline:
+                        root.update()
+                        time.sleep(0.025)
+                    if not app.tray_ready or root.state() != 'withdrawn':
+                        raise RuntimeError('Native tray could not hide the app.')
+                    app.tray.request_show()
+                    app._poll_tray()
+                    root.update()
+                    if root.state() == 'withdrawn':
+                        raise RuntimeError('Native tray could not restore the app.')
+                    checks.append('tray_hide_restore')
+                result.update(ok=True, checks=checks)
             finally:
                 try:
                     if root is not None: root.destroy()

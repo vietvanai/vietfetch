@@ -6,9 +6,11 @@ import platform
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
+from .tray import Tray
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
 from .batch import preview_batch
 from .schedule import parse_time, format_time, suggested_start
@@ -33,6 +35,17 @@ WORDS['en'].update({'browser':'Browser','browser_review':'Review browser link','
 WORDS['vi'].update({'category':'Loại file','all_types':'Mọi loại file','documents':'Tài liệu','images':'Hình ảnh','video':'Video','audio':'Âm thanh','archives':'File nén','applications':'Ứng dụng','other':'Khác','group_action':'Thao tác nhóm','group_pause':'Dừng cả nhóm','group_resume':'Tiếp tục nhóm','group_scope':'Áp dụng toàn bộ nhóm đã chọn, kể cả file đang bị ẩn bởi bộ lọc. Dừng nhóm sẽ hủy lịch một lần của các file bị dừng. Tiếp tục chỉ áp dụng file tạm dừng có URL hợp lệ trong phiên, không có lịch riêng; bỏ qua lỗi, file cần URL hoặc file tải đơn cần tải lại.','group_confirm':'Thực hiện thao tác trên nhóm này?','group_changed':'Đã gửi lệnh','group_skipped':'Bỏ qua','group_links':'Cần URL','group_review':'Cần xem lại','group_cancelled':'Lịch đã hủy','group_total':'Tổng số file'})
 WORDS['en'].update({'category':'File type','all_types':'All file types','documents':'Documents','images':'Images','video':'Video','audio':'Audio','archives':'Archives','applications':'Applications','other':'Other','group_action':'Group actions','group_pause':'Pause group','group_resume':'Resume group','group_scope':'Applies to the entire selected group, including filtered-out files. Pausing cancels one-time schedules for affected files. Resume only starts paused files with a known session URL and no pending schedule; skips errors, missing URLs and single-mode partial restarts.','group_confirm':'Apply this action to the entire group?','group_changed':'Commands issued','group_skipped':'Skipped','group_links':'Need URL','group_review':'Need review','group_cancelled':'Schedules cancelled','group_total':'Total files'})
 
+WORDS['vi'].update({
+    'app_menu': 'Ứng dụng', 'tray_hide': 'Thu vào khay hệ thống',
+    'tray_show': 'Mở VietFetch', 'tray_quit': 'Thoát VietFetch',
+    'tray_error': 'Không thể mở khay hệ thống. Cửa sổ VietFetch vẫn mở.',
+})
+WORDS['en'].update({
+    'app_menu': 'Application', 'tray_hide': 'Hide to system tray',
+    'tray_show': 'Open VietFetch', 'tray_quit': 'Quit VietFetch',
+    'tray_error': 'Could not open the system tray. VietFetch remains open.',
+})
+
 from .storage import app_data
 from .browser_bridge import BrowserBridge
 from .categories import CATEGORIES, category_for
@@ -54,6 +67,9 @@ class App:
     def __init__(self,root,engine,lang='vi',theme='light'):
         self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title('VietFetch 0.8'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
+        self.tray = None
+        self.tray_ready = False
+        self.tray_started = 0
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.root.bind('<Destroy>', self._destroy_bridge, add='+')
         self.window_icon=tk.PhotoImage(master=self.root,file=str(ASSETS/'icon-64.png'))
@@ -92,6 +108,13 @@ class App:
         self.brand_image=tk.PhotoImage(master=self.root,file=str(ASSETS/f'lockup-{self.theme}.png'))
         self.brand_label=ttk.Label(side,text='VietFetch',image=self.brand_image,style='Side.TLabel',compound='none')
         self.brand_label.pack(anchor='w',pady=(0,3))
+        if sys.platform in ('win32', 'darwin'):
+            menu = tk.Menu(self.root, tearoff=False)
+            app_menu = tk.Menu(menu, tearoff=False)
+            app_menu.add_command(label=self.t('tray_hide'), command=self.hide_to_tray)
+            app_menu.add_command(label=self.t('tray_quit'), command=self.close)
+            menu.add_cascade(label=self.t('app_menu'), menu=app_menu)
+            self.root.configure(menu=menu)
         ttk.Label(side,text='DOWNLOAD MANAGER',style='Side.TLabel',font=('TkDefaultFont',8)).pack(anchor='w',pady=(0,18))
         ttk.Label(side,text=self.t('library'),style='Side.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,10))
         self.nav={}
@@ -226,9 +249,64 @@ class App:
         previous=self.detail.get('1.0','end-1c')
         if previous==text:return
         pos=self.detail.yview()[0]; self.detail.configure(state='normal'); self.detail.delete('1.0','end'); self.detail.insert('1.0',text); self.detail.configure(state='disabled'); self.detail.yview_moveto(pos)
+    def hide_to_tray(self):
+        if self.closing:
+            return
+        if self.tray_ready:
+            self.root.withdraw()
+            return
+        if self.tray is not None:
+            return
+        try:
+            self.tray = Tray(ASSETS/'icon-32.png', self.t('tray_show'), self.t('tray_quit'))
+            self.tray_started = time.monotonic()
+            self.tray.start()
+        except (OSError, ImportError, RuntimeError, ValueError):
+            self._tray_failed()
+
+    def _show_from_tray(self):
+        self.root.deiconify()
+        self.root.lift()
+
+    def _stop_tray(self):
+        tray, self.tray = self.tray, None
+        self.tray_ready = False
+        if tray is not None:
+            try:
+                tray.stop()
+            except (OSError, RuntimeError, ValueError):
+                pass
+
+    def _tray_failed(self):
+        self._stop_tray()
+        self._show_from_tray()
+        messagebox.showerror('VietFetch', self.t('tray_error'), parent=self.root)
+
+    def _poll_tray(self):
+        if self.tray is None:
+            return
+        event = self.tray.next_event()
+        if event == 'ready':
+            try:
+                self.tray.show_icon()
+            except (OSError, RuntimeError, ValueError):
+                self._tray_failed()
+                return
+            self.tray_ready = True
+            self.root.withdraw()
+        elif event == 'show':
+            self._show_from_tray()
+        elif event == 'quit':
+            self.close()
+        elif not self.tray_ready and time.monotonic() - self.tray_started > 4:
+            self._tray_failed()
+
     def poll(self):
         if self.closing: return
-        self.refresh()
+        self._poll_tray()
+        if self.closing: return
+        if self.root.state() != 'withdrawn':
+            self.refresh()
         if self.bridge and not any(isinstance(w,tk.Toplevel) for w in self.root.winfo_children()):
             url=self.bridge.take()
             if url is not None:
@@ -259,7 +337,9 @@ class App:
             bridge,self.bridge=self.bridge,None
             bridge.close()
     def _destroy_bridge(self,event):
-        if event.widget is self.root:self._stop_bridge()
+        if event.widget is self.root:
+            self._stop_tray()
+            self._stop_bridge()
     def browser_dialog(self):
         if self.closing:return
         w=self.dialog(self.t('browser'),580,340); w.minsize(540,320)
@@ -413,6 +493,7 @@ class App:
     def close(self):
         if self.closing:return
         self.closing=True
+        self._stop_tray()
         self._stop_bridge()
         for w in self.root.winfo_children():
             if isinstance(w,tk.Toplevel): w.destroy()
