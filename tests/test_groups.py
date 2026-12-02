@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from flowdown.engine import Engine, DownloadError
 from flowdown.categories import category_for
@@ -16,8 +17,8 @@ class Groups(unittest.TestCase):
         self.base=f'http://127.0.0.1:{self.server.server_port}'
     def tearDown(self):
         self.engine.close(); self.server.shutdown(); self.server.server_close(); self.thread.join(); self.temp.cleanup()
-    def add(self,name,group='Work',path='/slow',priority=0,speed_limit=0):
-        i=self.engine.add(self.base+path,self.dir/name,start=False,expected_hash=SHA,speed_limit=speed_limit); self.engine.set_queue(i,group,priority); return i
+    def add(self,name,group='Work',path='/slow',priority=0):
+        i=self.engine.add(self.base+path,self.dir/name,start=False,expected_hash=SHA); self.engine.set_queue(i,group,priority); return i
     def row(self,i): return next(r for r in self.engine.list() if r['id']==i)
     def wait(self,fn,timeout=12):
         end=time.monotonic()+timeout
@@ -26,11 +27,28 @@ class Groups(unittest.TestCase):
             time.sleep(.02)
         self.fail('Timed out')
     def test_exact_group_pause_resume_integrity(self):
-        # Leave a reliable pause window even when the local HTTP server is fast.
-        a=self.add('a.zip',speed_limit=1 << 20); b=self.add('b.pdf'); other=self.add('other.png','Personal')
-        self.assertEqual(self.engine.group_action('Work','resume')['changed'],2)
-        self.wait(lambda:0<self.row(a)['downloaded']<len(DATA))
-        r=self.engine.group_action('Work','pause'); self.assertEqual(r['changed'],2)
+        a = self.add('a.zip', priority=1)
+        b = self.add('b.pdf')
+        other = self.add('other.png', 'Personal')
+        progress_ready = threading.Event()
+        pause_checked = threading.Event()
+        update_progress = self.engine._update_progress
+
+        def hold_after_progress(download_id, downloaded, *args):
+            update_progress(download_id, downloaded, *args)
+            if download_id == a and 0 < downloaded < len(DATA):
+                progress_ready.set()
+                pause_checked.wait(timeout=20)
+
+        with patch.object(self.engine, '_update_progress', side_effect=hold_after_progress):
+            try:
+                self.assertEqual(self.engine.group_action('Work', 'resume')['changed'], 2)
+                self.assertTrue(progress_ready.wait(timeout=12), self.row(a))
+                self.assertEqual(self.row(a)['state'], 'downloading')
+                self.assertEqual(self.row(b)['state'], 'queued')
+                self.assertEqual(self.engine.group_action('Work', 'pause')['changed'], 2)
+            finally:
+                pause_checked.set()
         self.wait(lambda:all(self.row(i)['state']=='paused' and i not in self.engine.workers for i in (a,b)))
         self.assertGreater(self.row(a)['downloaded'],0);self.assertEqual(self.row(other)['state'],'paused')
         self.server.requested.clear(); self.assertEqual(self.engine.group_action('Work','resume')['changed'],2)
