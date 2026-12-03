@@ -2,6 +2,8 @@
 const HOST = 'com.vietfetch.handoff';
 const LINK_MENU = 'vietfetch-offer';
 const MEDIA_MENU = 'vietfetch-media';
+const VIDEO_SCRIPT = 'vietfetch-video-button';
+const VIDEO_ORIGINS = ['http://*/*', 'https://*/*'];
 
 function isDirectCandidate(url) {
   if (typeof url !== 'string' || /[\x00-\x20\x7f]/.test(url) || new TextEncoder().encode(url).length > 8192) return false;
@@ -63,4 +65,55 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener(info => {
   if (info.menuItemId === LINK_MENU) offer(info.linkUrl);
   if (info.menuItemId === MEDIA_MENU) offer(info.srcUrl);
+});
+
+// Permission changes are serialized so a quick revoke cannot leave future
+// navigations with an old registration.
+let videoRegistration = Promise.resolve();
+function configureVideoButton() {
+  videoRegistration = videoRegistration.catch(() => {}).then(async () => {
+    const allowed = await chrome.permissions.contains({origins: VIDEO_ORIGINS});
+    const scripts = await chrome.scripting.getRegisteredContentScripts({ids: [VIDEO_SCRIPT]});
+    if (allowed && !scripts.length) {
+      await chrome.scripting.registerContentScripts([{
+        id: VIDEO_SCRIPT, matches: VIDEO_ORIGINS, js: ['video-button.js'], runAt: 'document_idle',
+      }]);
+    } else if (!allowed && scripts.length) {
+      await chrome.scripting.unregisterContentScripts({ids: [VIDEO_SCRIPT]});
+    }
+    return {enabled: allowed};
+  });
+  return videoRegistration;
+}
+
+function refreshVideoButton(permissions) {
+  if (permissions.origins?.length) configureVideoButton().catch(() => {});
+}
+
+chrome.permissions.onAdded.addListener(refreshVideoButton);
+chrome.permissions.onRemoved.addListener(refreshVideoButton);
+chrome.runtime.onInstalled.addListener(() => configureVideoButton().catch(() => {}));
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.action === 'configure-video-button'
+      && sender.url === chrome.runtime.getURL('popup.html')) {
+    configureVideoButton().then(reply, () => reply({error: true}));
+    return true;
+  }
+  if (message?.action !== 'offer-video' || sender.id !== chrome.runtime.id
+      || !sender.tab || sender.tab.incognito || sender.frameId !== 0
+      || !isDirectCandidate(sender.url) || !isDirectCandidate(message.url)) return false;
+
+  chrome.permissions.contains({origins: VIDEO_ORIGINS}).then(allowed => {
+    if (!allowed) {
+      reply({code: 'disabled'});
+      return;
+    }
+    chrome.runtime.sendNativeMessage(HOST, {v: 1, action: 'offer', url: message.url}, response => {
+      const error = chrome.runtime.lastError;
+      const code = !error && response?.code;
+      reply({code: ['queued', 'busy'].includes(code) ? code : 'unavailable'});
+    });
+  }).catch(() => reply({code: 'unavailable'}));
+  return true;
 });

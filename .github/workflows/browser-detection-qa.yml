@@ -1,7 +1,7 @@
 name: Browser download detection QA
 on:
   push:
-    branches: [feature/browser-download-detection]
+    branches: [feature/browser-download-detection, feature/video-download]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,5 +29,5 @@ jobs:
         run: python tools/build_preview.py
       - name: Install browser
         run: python -m playwright install --no-shell chromium
-      - name: Test the real browser download event
+      - name: Test real browser download detection and video handoff
         run: python tools/chromium_e2e.py --host dist/VietFetchHost/VietFetchHost.exe

@@ -71,6 +71,12 @@ Mở popup VietFetch, chọn **Detect new browser downloads** và chấp nhận 
 
 Trên trang có tệp video hoặc audio trực tiếp, bấm chuột phải trên nội dung rồi chọn **Send media file to VietFetch**. VietFetch vẫn cần URL tệp HTTP(S). Link YouTube và manifest HLS/DASH có thể được gửi bằng menu liên kết hoặc popup. VietFetch mở hộp thoại **Tải video**, cần các công cụ nêu trong README. Nguồn `blob:` vẫn chưa được hỗ trợ.
 
+### Nút tải trên trình phát web (Chromium)
+
+Trên Chrome, Edge hoặc Brave, nạp bản tiện ích mới rồi bật **Hiện nút tải video** trong popup. Chấp nhận quyền đọc trang HTTP(S) và tải lại tab. Trên trang có trình phát HTML5 đủ lớn đang hiển thị, nút **Tải với VietFetch** nằm ở góc trên bên trái của trình phát. Bấm nút rồi xác nhận liên kết trong VietFetch. Quyền này tách biệt với **Phát hiện lượt tải mới**.
+
+Tiện ích đọc DOM để nhận diện video và chỉ gửi URL khi bạn bấm nút. Tính năng dùng URL HTTP(S) của video trực tiếp hoặc URL trang YouTube (video, Shorts, livestream). Với YouTube, khả năng tải vẫn phụ thuộc nguồn và bộ công cụ tải video của ứng dụng. Trình phát trong iframe, chế độ toàn màn hình và nguồn `blob:` khác không có nút. Để tắt, bỏ chọn tùy chọn rồi tải lại tab. Firefox vẫn dùng menu chuột phải và popup.
+
 ## 5. Gỡ đăng ký
 
 Tắt handoff trong app, gỡ extension khỏi profile test. Chạy lại đúng lệnh đăng ký (giữ nguyên --host/--extension-id nếu có) và bổ sung `--remove --apply`, ví dụ:

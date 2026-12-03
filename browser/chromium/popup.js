@@ -67,3 +67,38 @@ capture.addEventListener('change', async () => {
 });
 
 refreshCapturePermission();
+
+const videoButton = document.getElementById('video-button');
+const videoButtonStatus = document.getElementById('video-button-status');
+const videoPermission = {origins: ['http://*/*', 'https://*/*']};
+
+async function refreshVideoButton() {
+  videoButton.checked = await chrome.permissions.contains(videoPermission);
+  videoButton.disabled = false;
+}
+
+videoButton.addEventListener('change', async () => {
+  const enabled = videoButton.checked;
+  videoButton.disabled = true;
+  videoButtonStatus.textContent = '';
+  try {
+    if (enabled && !await chrome.permissions.request(videoPermission)) {
+      videoButtonStatus.textContent = 'Chưa cấp quyền hiển thị nút tải.';
+      return;
+    }
+    if (!enabled) await chrome.permissions.remove(videoPermission);
+    const result = await chrome.runtime.sendMessage({action: 'configure-video-button'});
+    if (result?.enabled !== enabled) throw new Error();
+    videoButtonStatus.textContent = 'Tải lại trang web để áp dụng.';
+  } catch {
+    videoButtonStatus.textContent = 'Không thể cập nhật nút tải. Hãy thử lại.';
+  } finally {
+    await refreshVideoButton().catch(showVideoPermissionError);
+  }
+});
+
+function showVideoPermissionError() {
+  videoButtonStatus.textContent = 'Không thể đọc quyền truy cập trang web.';
+}
+
+refreshVideoButton().catch(showVideoPermissionError);

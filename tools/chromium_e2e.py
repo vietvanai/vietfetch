@@ -160,6 +160,69 @@ def exercise_download_event(context, app, engine, server):
     print('Real Chromium download produced an automatic offer and completed independently.', flush=True)
 
 
+def exercise_video_button(context, app, engine, server):
+    handoff(app, True)
+    count = len(engine.list())
+    page = context.new_page()
+    origin = f'http://127.0.0.1:{server.server_port}'
+    page.route(
+        f'{origin}/video-qa',
+        lambda route: route.fulfill(content_type='text/html', body='<main>Video fixture</main>'),
+    )
+    page.goto(f'{origin}/video-qa')
+    overlay = page.get_by_role('button', name='Tải với VietFetch')
+    expect(overlay).to_have_count(0)
+    page.evaluate("""() => {
+        const video = document.createElement('video');
+        video.style.cssText = 'width:480px;height:270px';
+        video.preload = 'none';
+        video.src = '/clip.mp4?fixture=1';
+        document.querySelector('main').append(video);
+    }""")
+    expect(overlay).to_be_visible()
+    overlay.evaluate('(button) => button.click()')
+    app.root.update()
+    assert dialog(app.root, 'Review browser link') is None
+    overlay.click()
+    wait_gui(app.root, lambda: dialog(app.root, 'Review browser link'), 'overlay handoff')
+    window = dialog(app.root, 'Review browser link')
+    url = next(widget for widget in descendants(window) if isinstance(widget, ttk.Entry))
+    assert url.get() == f'{origin}/clip.mp4?fixture=1'
+    expect(page.get_by_role('status')).to_have_text('Xác nhận trong VietFetch.')
+    button(window, 'Cancel').invoke()
+    app.root.update()
+    assert len(engine.list()) == count
+
+    page.locator('video').evaluate("(video) => {video.src = URL.createObjectURL(new Blob()); video.load();}")
+    expect(overlay).to_have_count(0)
+
+    watch = 'https://www.youtube.com/watch?v=localTest00'
+    page.route(
+        'https://www.youtube.com/watch?**',
+        lambda route: route.fulfill(
+            content_type='text/html',
+            body='<video style="width:480px;height:270px" preload="none"></video>',
+        ),
+    )
+    page.goto(watch + '&list=fixture&tracking=fixture')
+    expect(overlay).to_be_visible()
+    page.evaluate("""() => {
+        history.pushState(null, '', '/shorts/localTest01?tracking=fixture');
+        document.dispatchEvent(new Event('yt-navigate-finish'));
+    }""")
+    overlay.click()
+    wait_gui(app.root, lambda: dialog(app.root, 'Video'), 'YouTube overlay handoff')
+    window = dialog(app.root, 'Video')
+    url = next(widget for widget in descendants(window) if isinstance(widget, ttk.Entry))
+    assert url.get() == 'https://www.youtube.com/watch?v=localTest01'
+    window.destroy()
+    app.root.update()
+    assert len(engine.list()) == count
+    page.close()
+    handoff(app, False)
+    print('Chromium video overlay hands off direct media and YouTube page URLs only on a real click.', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', type=Path, help='Built VietFetch console host')
@@ -188,13 +251,14 @@ def main():
         app = App(root, engine, 'en', 'light')
         root.update()
 
-        # A disposable fixture pregrants downloads so the real onCreated
-        # event can be exercised. The shipped manifest stays opt-in.
+        # A disposable fixture pregrants access for the real browser tests.
+        # The shipped manifest stays opt-in.
         extension_dir = folder/'chromium-fixture'
         shutil.copytree(ROOT/'browser/chromium', extension_dir)
         manifest_path = extension_dir/'manifest.json'
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         manifest['permissions'].extend(manifest.pop('optional_permissions'))
+        manifest['host_permissions'] = manifest.pop('optional_host_permissions')
         manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
         extension = str(extension_dir)
         with sync_playwright() as playwright:
@@ -212,6 +276,7 @@ def main():
                 page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
                 verify(page, app, engine, server, folder/'verified.bin')
                 exercise_download_event(context, app, engine, server)
+                exercise_video_button(context, app, engine, server)
             finally:
                 context.close()
     print('Real browser acceptance passed.', flush=True)

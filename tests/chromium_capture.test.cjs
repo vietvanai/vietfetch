@@ -18,13 +18,23 @@ function event() {
 function harness(enabled = false) {
   const transfers = [];
   const badges = [];
+  const scripts = [];
+  let siteAccess = false;
   const menus = [];
   const onCreated = event();
   const chrome = {
     downloads: enabled ? {onCreated} : undefined,
-    permissions: {onAdded: event(), contains: async () => enabled},
+    permissions: {onAdded: event(), onRemoved: event(), contains: async request => request.origins ? siteAccess : enabled},
+    scripting: {
+      getRegisteredContentScripts: async () => scripts.slice(),
+      registerContentScripts: async values => scripts.push(...values),
+      unregisterContentScripts: async () => { scripts.length = 0; },
+    },
     runtime: {
       onInstalled: event(),
+      onMessage: event(),
+      id: 'vietfetch',
+      getURL: path => 'chrome-extension://vietfetch/' + path,
       reply: {code: 'queued'},
       sendNativeMessage(_host, request, respond) {
         transfers.push(request.url);
@@ -44,11 +54,16 @@ function harness(enabled = false) {
   };
   vm.runInNewContext(source, {chrome, URL, TextEncoder});
   return {
-    chrome, menus, badges, transfers, onCreated,
+    chrome, menus, badges, transfers, onCreated, scripts,
+    async setSitePermission(value) {
+      siteAccess = value;
+      await chrome.permissions[value ? 'onAdded' : 'onRemoved'].dispatch({origins: ['https://*/*']});
+      await new Promise(resolve => setImmediate(resolve));
+    },
     async setPermission(value) {
       enabled = value;
       chrome.downloads = enabled ? {onCreated} : undefined;
-      if (enabled) await chrome.permissions.onAdded.dispatch();
+      if (enabled) await chrome.permissions.onAdded.dispatch({permissions: ['downloads']});
     },
   };
 }
@@ -101,4 +116,30 @@ test('explicit link and direct media handoff work without the optional downloads
   await app.chrome.contextMenus.onClicked.dispatch({menuItemId: 'vietfetch-media', srcUrl: 'blob:local'});
   assert.deepEqual(app.transfers, [file.url, video]);
   assert.deepEqual(app.badges, ['OK', 'OK', '!']);
+});
+
+test('video overlay requires site opt-in and rejects offers after revocation', async () => {
+  const app = harness();
+  await app.chrome.runtime.onInstalled.dispatch();
+  assert.equal(app.scripts.length, 0);
+  await app.setSitePermission(true);
+  await app.setSitePermission(true);
+  assert.equal(app.scripts.length, 1);
+  assert.equal(app.scripts[0].js[0], 'video-button.js');
+
+  const sender = {id: 'vietfetch', url: 'https://example.invalid/watch', tab: {}, frameId: 0};
+  const url = 'https://example.invalid/clip.mp4';
+  const offer = (page, value = url) => app.chrome.runtime.onMessage.dispatch(
+    {action: 'offer-video', url: value}, page, () => {},
+  );
+  await offer({...sender, id: 'another-extension'});
+  await offer({...sender, frameId: 1});
+  await offer({...sender, tab: {incognito: true}});
+  await offer(sender, 'blob:local');
+  await offer(sender);
+  assert.deepEqual(app.transfers, [url]);
+  await app.setSitePermission(false);
+  assert.equal(app.scripts.length, 0);
+  await offer(sender);
+  assert.deepEqual(app.transfers, [url]);
 });
