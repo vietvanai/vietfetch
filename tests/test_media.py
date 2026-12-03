@@ -1,4 +1,5 @@
 from functools import partial
+from io import BytesIO
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -7,13 +8,30 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import unittest
-from unittest.mock import patch
 
 from flowdown.engine import DownloadError
-from flowdown.media import MediaTools, download_video, media_command, media_url
+from flowdown.media import (
+    MediaHTTPError, MediaProgress, MediaTools, download_video, media_command,
+    media_url, parse_media_progress, read_media_output,
+)
 
 
 class MediaTests(unittest.TestCase):
+    def test_progress_and_http_error_keep_only_safe_fields(self):
+        self.assertEqual(parse_media_progress('vf-progress:1024|NA|2048|512|2'),
+                         MediaProgress('downloading', 1024, 2048, 512, 2))
+        self.assertEqual(parse_media_progress('vf-progress:NaN|inf|NA|-1|NA'),
+                         MediaProgress('downloading'))
+        self.assertIsNone(parse_media_progress('https://fixture.invalid/private?token=not-logged'))
+        updates, error = [], []
+        read_media_output(BytesIO(
+            b'WARNING: HTTP Error 404\n'
+            b'vf-status:processing\n'
+            b'ERROR: HTTPS request failed: HTTP Error 403: Forbidden at https://fixture.invalid/?secret=fixture\n'
+        ), updates.append, error)
+        self.assertEqual(updates, [MediaProgress('processing')])
+        self.assertEqual(error, [403])
+
     def test_video_url_ignores_playlist_and_validates_id(self):
         expected = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
         for value in (
@@ -64,6 +82,12 @@ class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def do_GET(self):
+        if self.path == '/denied.mp4':
+            self.send_error(403)
+        else:
+            super().do_GET()
+
 
 @unittest.skipUnless(os.getenv('VIETFETCH_MEDIA_E2E') == '1', 'Requires real media tools')
 class RealMediaTests(unittest.TestCase):
@@ -103,22 +127,15 @@ class RealMediaTests(unittest.TestCase):
                     for source_name in ('clip.mp4', 'stream.m3u8', 'stream.mpd'):
                         with self.subTest(source=source_name):
                             output = root/(source_name+'.mp4')
-                            start = subprocess.Popen
-
-                            def fixture_diagnostics(command, **kwargs):
-                                if Path(command[0]).stem == 'yt-dlp':
-                                    kwargs.update(stdout=None, stderr=None)
-                                return start(command, **kwargs)
-
-                            with patch('flowdown.media.subprocess.Popen', side_effect=fixture_diagnostics):
-                                try:
-                                    success = download_video(f'{origin}/{source_name}', output, 720, Event())
-                                except DownloadError:
-                                    if source_name == 'stream.mpd':
-                                        print('DASH fixture files:', sorted(item.name for item in fixture.iterdir()))
-                                        print((fixture/source_name).read_text(encoding='utf-8'))
-                                    raise
-                                self.assertTrue(success)
+                            updates = []
+                            self.assertTrue(download_video(
+                                f'{origin}/{source_name}', output, 720, Event(), progress=updates.append,
+                            ))
+                            self.assertTrue(any(item.stage == 'downloading' and item.downloaded
+                                                for item in updates))
+                            self.assertEqual(updates[-1].stage, 'verifying')
+                            if source_name == 'stream.mpd':
+                                self.assertIn(MediaProgress('processing'), updates)
                             contents = subprocess.check_output(
                                 [ffprobe, '-v', 'error', '-show_entries', 'stream=height',
                                  '-of', 'csv=p=0', str(output)],
@@ -137,6 +154,10 @@ class RealMediaTests(unittest.TestCase):
                     with self.assertRaises(DownloadError):
                         download_video(f'{origin}/broken.m3u8', missing, 720, Event())
                     self.assertFalse(missing.exists())
+                    with self.assertRaises(MediaHTTPError) as denied:
+                        download_video(f'{origin}/denied.mp4', root/'denied.mp4', 720, Event())
+                    self.assertEqual(denied.exception.status, 403)
+                    self.assertFalse((root/'denied.mp4').exists())
                     self.assertFalse(list(root.glob('.vietfetch-video-*')))
                 finally:
                     server.shutdown()

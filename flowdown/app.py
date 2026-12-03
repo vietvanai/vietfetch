@@ -1,7 +1,7 @@
 """VietFetch desktop preview with a real HTTP engine (Tkinter)."""
 from __future__ import annotations
 import argparse
-from collections import Counter
+from collections import Counter, deque
 import os
 import platform
 import subprocess
@@ -17,7 +17,7 @@ from . import __version__
 from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
-from .media import HEIGHTS, download_video, needs_media_dialog
+from .media import HEIGHTS, MediaHTTPError, download_video, needs_media_dialog
 from .batch import preview_batch
 from .schedule import parse_time, format_time, suggested_start
 from datetime import datetime
@@ -82,6 +82,10 @@ WORDS['vi'].update({
     'video_running': 'Đang tải và xử lý video…', 'video_cancelled': 'Đã hủy lượt tải video.',
     'video_done': 'Đã lưu video.', 'video_failed': 'Không thể hoàn tất lượt tải video.',
     'video_no_queue': 'Dùng mục Tải video để tải link này.',
+    'video_processing': 'Đang ghép hoặc đổi định dạng video…',
+    'video_verifying': 'Đang xác minh tệp MP4…', 'video_eta': 'Còn khoảng {time}',
+    'video_http': 'Máy chủ trả HTTP {status}. Hãy kiểm tra lại nguồn video.',
+    'video_403': 'Máy chủ từ chối yêu cầu tải (HTTP 403). Thử URL tệp trực tiếp nếu có.',
 })
 WORDS['en'].update({
     'video': 'Video', 'video_quality': 'Maximum resolution',
@@ -89,6 +93,10 @@ WORDS['en'].update({
     'video_running': 'Downloading and processing video…', 'video_cancelled': 'Video download cancelled.',
     'video_done': 'Video saved.', 'video_failed': 'Could not complete the video download.',
     'video_no_queue': 'Use Video to download this link.',
+    'video_processing': 'Merging tracks or changing the video container…',
+    'video_verifying': 'Verifying MP4…', 'video_eta': 'About {time} remaining',
+    'video_http': 'The server returned HTTP {status}. Check the video source.',
+    'video_403': 'The server denied the download (HTTP 403). Try a direct file URL if available.',
 })
 
 from .storage import app_data
@@ -669,7 +677,7 @@ class App:
     def video_dialog(self, initial_url='', initial_target=''):
         if self.closing:
             return
-        window = self.dialog(self.t('video'), 590, 390)
+        window = self.dialog(self.t('video'), 590, 435)
         frame = ttk.Frame(window, padding=20)
         frame.pack(fill='both', expand=True)
         url = tk.StringVar(window, value=initial_url)
@@ -677,6 +685,7 @@ class App:
         quality = tk.StringVar(window, value='720')
         cancel = threading.Event()
         result = SimpleQueue()
+        updates = deque(maxlen=1)
         waiting = None
 
         ttk.Label(frame, text=self.t('video_hint'), wraplength=540).pack(anchor='w')
@@ -703,18 +712,57 @@ class App:
         quality_widget.pack(anchor='w')
         status = ttk.Label(frame, wraplength=540)
         status.pack(anchor='w', pady=(12, 0))
+        bar = ttk.Progressbar(frame, maximum=100, mode='determinate')
+        bar.pack(fill='x', pady=(7, 0))
         actions = ttk.Frame(frame)
         actions.pack(side='bottom', fill='x')
         controls = (url_widget, path_widget, browse)
+
+        def set_progress(value=None):
+            if value is None:
+                if str(bar.cget('mode')) != 'indeterminate':
+                    bar.configure(mode='indeterminate', value=0)
+                    bar.start(60)
+            else:
+                if str(bar.cget('mode')) == 'indeterminate':
+                    bar.stop()
+                    bar.configure(mode='determinate')
+                bar.configure(value=value)
+
+        def display_update(update):
+            if update.stage != 'downloading':
+                set_progress()
+                status.configure(text=self.t('video_' + update.stage))
+                return
+            details = []
+            if update.downloaded is not None:
+                details.append(human(update.downloaded))
+            if update.total and update.downloaded is not None:
+                percent = min(100, 100 * update.downloaded / update.total)
+                set_progress(percent)
+                details[0] += f' / {human(update.total)}'
+                details.append(f'{percent:.0f}%')
+            else:
+                set_progress()
+            if update.speed:
+                details.append(f'{human(update.speed)}/s')
+            if update.eta is not None:
+                details.append(self.t('video_eta').format(time=eta(update.eta)))
+            status.configure(text=' · '.join(details) or self.t('video_running'))
 
         def poll_media():
             nonlocal waiting
             waiting = None
             try:
-                message = result.get_nowait()
+                success, message = result.get_nowait()
             except Empty:
+                try:
+                    display_update(updates.pop())
+                except IndexError:
+                    pass
                 waiting = window.after(150, poll_media)
                 return
+            set_progress(100 if success else 0)
             status.configure(text=message)
             start.configure(state='normal')
             quality_widget.configure(state='readonly')
@@ -729,17 +777,22 @@ class App:
                 status.configure(text=self.t('destination'))
                 return
             cancel.clear()
-            messages = {key: self.t(key) for key in ('video_done', 'video_cancelled', 'video_failed')}
+            updates.clear()
+            messages = {key: self.t(key) for key in ('video_done', 'video_cancelled', 'video_failed', 'video_http', 'video_403')}
 
             def run():
                 try:
-                    success = download_video(link, dest, height, cancel)
-                    result.put(messages['video_done' if success else 'video_cancelled'])
+                    success = download_video(link, dest, height, cancel, progress=updates.append)
+                    result.put((success, messages['video_done' if success else 'video_cancelled']))
+                except MediaHTTPError as error:
+                    key = 'video_403' if error.status == 403 else 'video_http'
+                    result.put((False, messages[key].format(status=error.status)))
                 except DownloadError as error:
-                    result.put(str(error))
+                    result.put((False, str(error)))
                 except (OSError, ValueError, subprocess.SubprocessError):
-                    result.put(messages['video_failed'])
+                    result.put((False, messages['video_failed']))
 
+            set_progress()
             status.configure(text=self.t('video_running'))
             for widget in (*controls, quality_widget, start):
                 widget.configure(state='disabled')

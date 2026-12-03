@@ -180,6 +180,35 @@ class TestDesktop(unittest.TestCase):
             self.assertEqual(download.call_args.args[:3], (url, target, 720))
             self.assertFalse(self.engine.list())
 
+    def test_video_dialog_displays_progress_and_http_failure(self):
+        from threading import Event
+        from unittest.mock import patch
+        from flowdown.media import MediaHTTPError, MediaProgress
+
+        finish = Event()
+
+        def fake_download(_link, _dest, _height, _cancel, *, progress):
+            progress(MediaProgress('downloading', 1024, 2048, 512, 2))
+            finish.wait(10)
+            raise MediaHTTPError(403)
+
+        with patch('flowdown.app.download_video', side_effect=fake_download):
+            try:
+                self.app.video_dialog(self.base+'/clip.mp4', str(self.folder/'video.mp4'))
+                self.root.update()
+                dialog = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+                widgets = list(descendants(dialog))
+                bar = next(w for w in widgets if isinstance(w, ttk.Progressbar))
+                next(w for w in widgets if isinstance(w, ttk.Button) and w.cget('text') == 'Video').invoke()
+                self.wait(lambda: float(bar.cget('value')) == 50)
+                self.assertTrue(any('512 B/s' in w.cget('text') for w in widgets if isinstance(w, ttk.Label)))
+                finish.set()
+                self.wait(lambda: any('HTTP 403' in w.cget('text')
+                                      for w in widgets if isinstance(w, ttk.Label)))
+                self.assertEqual(float(bar.cget('value')), 0)
+            finally:
+                finish.set()
+
     def test_update_check_opens_github_only_with_consent(self):
         from unittest.mock import patch
 

@@ -1,5 +1,6 @@
 """Run an installed media downloader in a per-download staging directory."""
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
 from .engine import DownloadError, validate_url
@@ -75,6 +77,52 @@ class MediaTools:
         return cls(found['yt-dlp'], found['ffmpeg'], found['ffprobe'], found['node'])
 
 
+@dataclass(frozen=True)
+class MediaProgress:
+    stage: str
+    downloaded: float | None = None
+    total: float | None = None
+    speed: float | None = None
+    eta: float | None = None
+
+
+class MediaHTTPError(DownloadError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f'The source server returned HTTP {status}.')
+
+
+def parse_media_progress(line):
+    if line == 'vf-status:processing':
+        return MediaProgress('processing')
+    if not line.startswith('vf-progress:'):
+        return None
+    fields = line.removeprefix('vf-progress:').split('|')
+    if len(fields) != 5:
+        return None
+
+    def number(value):
+        try:
+            parsed = float(value)
+        except ValueError:
+            return None
+        return parsed if math.isfinite(parsed) and parsed >= 0 else None
+
+    downloaded, total, estimate, speed, eta = map(number, fields)
+    return MediaProgress('downloading', downloaded, total or estimate, speed, eta)
+
+
+def read_media_output(pipe, progress, failure):
+    for raw in iter(lambda: pipe.readline(8192), b''):
+        line = raw.decode('utf-8', errors='replace').strip()
+        if progress is not None and (update := parse_media_progress(line)) is not None:
+            progress(update)
+        if line.startswith('ERROR:'):
+            match = re.search(r'HTTP Error ([45][0-9]{2})\b', line)
+            if match:
+                failure[:] = [int(match[1])]
+
+
 def media_command(url, height, tools):
     if height not in HEIGHTS:
         raise DownloadError('Choose a supported video quality.')
@@ -85,6 +133,11 @@ def media_command(url, height, tools):
         str(tools.yt_dlp), '--ignore-config', '--no-plugin-dirs', '--no-playlist', '--playlist-items', '1',
         '--socket-timeout', '15', '--retries', '2', '--fragment-retries', '2', '--abort-on-unavailable-fragments',
         '--no-remote-components', '--no-js-runtimes',
+        '--progress', '--newline', '--progress-delta', '0.25',
+        '--progress-template',
+        'download:vf-progress:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|'
+        '%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s',
+        '--progress-template', 'postprocess:vf-status:processing',
         '--ffmpeg-location', str(tools.ffmpeg),
         '--use-extractors', 'youtube,generic',
         '--format', f'bv[ext=mp4][{resolution}]+ba[ext=m4a]/b[ext=mp4][{resolution}]',
@@ -118,7 +171,7 @@ def stop_process(process):
     process.wait(timeout=8)
 
 
-def download_video(url, target, height, cancel, tools=None):
+def download_video(url, target, height, cancel, tools=None, *, progress=None):
     """Return whether a complete video was published. Never replace an existing file."""
     url = media_url(url)
     target = Path(target).expanduser().absolute()
@@ -132,10 +185,13 @@ def download_video(url, target, height, cancel, tools=None):
     command = media_command(url, height, tools)
     flags = ({'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True})
     with TemporaryDirectory(prefix='.vietfetch-video-', dir=target.parent) as work:
+        failure = []
         with subprocess.Popen(
-            command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, **flags,
+            command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, **flags,
         ) as process:
+            reader = Thread(target=read_media_output, args=(process.stdout, progress, failure), daemon=True)
+            reader.start()
             try:
                 try:
                     process.stdin.write((url + '\n').encode('utf-8'))
@@ -146,10 +202,15 @@ def download_video(url, target, height, cancel, tools=None):
                     pass
             finally:
                 stop_process(process)
+                reader.join()
             if cancel.is_set():
                 return False
             if process.returncode != 0:
+                if failure:
+                    raise MediaHTTPError(failure[-1])
                 raise DownloadError('Could not finish the video. Verify the link and update the video tools.')
+        if progress is not None:
+            progress(MediaProgress('verifying'))
         staged = Path(work)/'media.mp4'
         if staged.is_symlink() or not staged.is_file() or not staged.stat().st_size:
             raise DownloadError('No complete MP4 file was produced at the selected quality.')
