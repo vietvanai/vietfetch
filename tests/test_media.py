@@ -91,8 +91,9 @@ class RealMediaTests(unittest.TestCase):
             )
             subprocess.run(
                 [ffmpeg, '-hide_banner', '-loglevel', 'error', '-i', str(source), '-c', 'copy',
-                 '-f', 'dash', str(fixture/'stream.mpd')],
-                check=True, timeout=20,
+                 '-f', 'dash', '-init_seg_name', 'init-$RepresentationID$.m4s',
+                 '-media_seg_name', 'chunk-$RepresentationID$-$Number%05d$.m4s', 'stream.mpd'],
+                cwd=fixture, check=True, timeout=20,
             )
             with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=fixture)) as server:
                 worker = Thread(target=server.serve_forever, daemon=True)
@@ -110,7 +111,14 @@ class RealMediaTests(unittest.TestCase):
                                 return start(command, **kwargs)
 
                             with patch('flowdown.media.subprocess.Popen', side_effect=fixture_diagnostics):
-                                self.assertTrue(download_video(f'{origin}/{source_name}', output, 720, Event()))
+                                try:
+                                    success = download_video(f'{origin}/{source_name}', output, 720, Event())
+                                except DownloadError:
+                                    if source_name == 'stream.mpd':
+                                        print('DASH fixture files:', sorted(item.name for item in fixture.iterdir()))
+                                        print((fixture/source_name).read_text(encoding='utf-8'))
+                                    raise
+                                self.assertTrue(success)
                             contents = subprocess.check_output(
                                 [ffprobe, '-v', 'error', '-show_entries', 'stream=height',
                                  '-of', 'csv=p=0', str(output)],
