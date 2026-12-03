@@ -112,6 +112,14 @@ class RealMediaTests(unittest.TestCase):
                                 [ffprobe, '-v', 'error', '-show_entries', 'stream=codec_type',
                                  '-of', 'csv=p=0', str(output)], text=True, timeout=15,
                             ).splitlines()))
+                    manifest = fixture/'stream.m3u8'
+                    broken = manifest.read_text().replace('stream0.ts', 'missing-segment.ts')
+                    self.assertIn('missing-segment.ts', broken)
+                    (fixture/'broken.m3u8').write_text(broken)
+                    missing = root/'incomplete.mp4'
+                    with self.assertRaises(DownloadError):
+                        download_video(f'{origin}/broken.m3u8', missing, 720, Event())
+                    self.assertFalse(missing.exists())
                     self.assertFalse(list(root.glob('.vietfetch-video-*')))
                 finally:
                     server.shutdown()

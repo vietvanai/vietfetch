@@ -83,7 +83,7 @@ def media_command(url, height, tools):
     resolution = f'height<={height}' if is_youtube_page(url) else f'height<=?{height}'
     command = [
         str(tools.yt_dlp), '--ignore-config', '--no-plugin-dirs', '--no-playlist', '--max-downloads', '1',
-        '--socket-timeout', '15', '--retries', '2', '--fragment-retries', '2',
+        '--socket-timeout', '15', '--retries', '2', '--fragment-retries', '2', '--abort-on-unavailable-fragments',
         '--no-remote-components', '--no-js-runtimes',
         '--ffmpeg-location', str(tools.ffmpeg),
         '--use-extractors', 'youtube,generic',
