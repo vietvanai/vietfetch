@@ -82,13 +82,13 @@ def media_command(url, height, tools):
         raise DownloadError('YouTube video downloads require Node.js on PATH.')
     resolution = f'height<={height}' if is_youtube_page(url) else f'height<=?{height}'
     command = [
-        str(tools.yt_dlp), '--ignore-config', '--no-plugin-dirs', '--no-playlist', '--max-downloads', '1',
+        str(tools.yt_dlp), '--ignore-config', '--no-plugin-dirs', '--no-playlist', '--playlist-items', '1',
         '--socket-timeout', '15', '--retries', '2', '--fragment-retries', '2', '--abort-on-unavailable-fragments',
         '--no-remote-components', '--no-js-runtimes',
         '--ffmpeg-location', str(tools.ffmpeg),
         '--use-extractors', 'youtube,generic',
         '--format', f'bv[ext=mp4][{resolution}]+ba[ext=m4a]/b[ext=mp4][{resolution}]',
-        '--merge-output-format', 'mp4', '--output', 'media.%(ext)s',
+        '--merge-output-format', 'mp4', '--remux-video', 'mp4', '--output', 'media.%(ext)s',
     ]
     if tools.node is not None and is_youtube_page(url):
         command += ['--js-runtimes', f'node:{tools.node}']
@@ -148,7 +148,7 @@ def download_video(url, target, height, cancel, tools=None):
                 stop_process(process)
             if cancel.is_set():
                 return False
-            if process.returncode not in (0, 101):
+            if process.returncode != 0:
                 raise DownloadError('Could not finish the video. Verify the link and update the video tools.')
         staged = Path(work)/'media.mp4'
         if staged.is_symlink() or not staged.is_file() or not staged.stat().st_size:

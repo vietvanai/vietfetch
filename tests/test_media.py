@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import unittest
+from unittest.mock import patch
 
 from flowdown.engine import DownloadError
 from flowdown.media import MediaTools, download_video, media_command, media_url
@@ -101,7 +102,15 @@ class RealMediaTests(unittest.TestCase):
                     for source_name in ('clip.mp4', 'stream.m3u8', 'stream.mpd'):
                         with self.subTest(source=source_name):
                             output = root/(source_name+'.mp4')
-                            self.assertTrue(download_video(f'{origin}/{source_name}', output, 720, Event()))
+                            start = subprocess.Popen
+
+                            def fixture_diagnostics(command, **kwargs):
+                                if Path(command[0]).stem == 'yt-dlp':
+                                    kwargs.update(stdout=None, stderr=None)
+                                return start(command, **kwargs)
+
+                            with patch('flowdown.media.subprocess.Popen', side_effect=fixture_diagnostics):
+                                self.assertTrue(download_video(f'{origin}/{source_name}', output, 720, Event()))
                             contents = subprocess.check_output(
                                 [ffprobe, '-v', 'error', '-show_entries', 'stream=height',
                                  '-of', 'csv=p=0', str(output)],
