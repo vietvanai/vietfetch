@@ -1,0 +1,63 @@
+name: Windows video download preview
+on:
+  push:
+    branches: [feature/video-download]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install runtime and test tools
+        run: python -m pip install -r requirements-desktop.txt pyinstaller==6.12.0 'yt-dlp[default]==2026.11.23'
+      - name: Verify FFmpeg tools are available
+        run: |
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffprobe -version
+      - name: Test MP4 and streams with real media tools
+        env:
+          VIETFETCH_MEDIA_E2E: '1'
+        run: python -m unittest discover -s tests -p test_media.py -v
+      - name: Desktop regression
+        run: python -m unittest discover -s tests -p test_ui.py -v
+      - name: Network, storage and browser regression
+        run: |
+          python tools/run_release_tests.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/chromium_capture.test.cjs
+      - name: Build and check desktop preview
+        run: |
+          python tools/build_preview.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/smoke_preview.py
+      - name: Prepare installers
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path $compiler)) {
+            choco install innosetup --version=6.5.4 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP/wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Create and verify EXE, MSI and portable packages
+        run: |
+          python tools/package_native.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify_package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VietFetch-video-preview-windows-x64
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 14

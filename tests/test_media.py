@@ -1,0 +1,118 @@
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import unittest
+
+from flowdown.engine import DownloadError
+from flowdown.media import MediaTools, download_video, media_command, media_url
+
+
+class MediaTests(unittest.TestCase):
+    def test_video_url_ignores_playlist_and_validates_id(self):
+        expected = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        for value in (
+            expected + '&list=arbitrary',
+            'https://youtu.be/aqz-KE-bpKQ?t=21',
+            'https://www.youtube.com/shorts/aqz-KE-bpKQ',
+        ):
+            self.assertEqual(media_url(value), expected)
+        for value in (
+            'https://www.youtube.com/playlist?list=arbitrary',
+            'https://www.youtube.com/watch?v=short',
+            'https://youtu.be/aqz-KE-bpKQ/other',
+            'https://www.youtube.com.invalid/watch?v=aqz-KE-bpKQ',
+            'file:///tmp/video.mp4', 'https://a:b@example.invalid/video.mpd',
+        ):
+            with self.subTest(value=value), self.assertRaises(DownloadError):
+                media_url(value)
+
+    def test_command_disables_external_config_and_never_contains_url(self):
+        url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        tools = MediaTools(Path('/Tools/yt-dlp'), Path('/Tools/ffmpeg'), Path('/Tools/ffprobe'), Path('/Tools/node'))
+        command = media_command(url, 720, tools)
+        self.assertNotIn(url, command)
+        self.assertIn('--ignore-config', command)
+        self.assertIn('--no-plugin-dirs', command)
+        self.assertIn('--no-remote-components', command)
+        self.assertIn('--no-playlist', command)
+        self.assertEqual(command[-2:], ['--batch-file', '-'])
+        self.assertIn('[height<=720]', command[command.index('--format') + 1])
+        with self.assertRaises(DownloadError):
+            media_command(url, 720, MediaTools(tools.yt_dlp, tools.ffmpeg, tools.ffprobe, None))
+
+    def test_refuses_existing_target_and_pre_cancel(self):
+        with TemporaryDirectory() as folder:
+            target = Path(folder)/'clip.mp4'
+            target.write_bytes(b'keep')
+            with self.assertRaises(DownloadError):
+                download_video('https://example.invalid/clip.m3u8', target, 720, Event())
+            self.assertEqual(target.read_bytes(), b'keep')
+            target.unlink()
+            cancelled = Event()
+            cancelled.set()
+            self.assertFalse(download_video('https://example.invalid/clip.m3u8', target, 720, cancelled))
+            self.assertFalse(target.exists())
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+
+@unittest.skipUnless(os.getenv('VIETFETCH_MEDIA_E2E') == '1', 'Requires real media tools')
+class RealMediaTests(unittest.TestCase):
+    def test_download_real_mp4_hls_and_dash(self):
+        ffmpeg = shutil.which('ffmpeg')
+        ffprobe = shutil.which('ffprobe')
+        self.assertIsNotNone(ffmpeg)
+        self.assertIsNotNone(ffprobe)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            fixture = root/'source'
+            fixture.mkdir()
+            source = fixture/'clip.mp4'
+            subprocess.run(
+                [ffmpeg, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                 'color=c=teal:size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440',
+                 '-t', '2', '-c:v', 'libx264', '-c:a', 'aac',
+                 '-pix_fmt', 'yuv420p', str(source)],
+                check=True, timeout=20,
+            )
+            subprocess.run(
+                [ffmpeg, '-hide_banner', '-loglevel', 'error', '-i', str(source), '-c', 'copy',
+                 '-f', 'hls', '-hls_list_size', '0', str(fixture/'stream.m3u8')],
+                check=True, timeout=20,
+            )
+            subprocess.run(
+                [ffmpeg, '-hide_banner', '-loglevel', 'error', '-i', str(source), '-c', 'copy',
+                 '-f', 'dash', str(fixture/'stream.mpd')],
+                check=True, timeout=20,
+            )
+            with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=fixture)) as server:
+                worker = Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    origin = f'http://127.0.0.1:{server.server_port}'
+                    for source_name in ('clip.mp4', 'stream.m3u8', 'stream.mpd'):
+                        with self.subTest(source=source_name):
+                            output = root/(source_name+'.mp4')
+                            self.assertTrue(download_video(f'{origin}/{source_name}', output, 720, Event()))
+                            contents = subprocess.check_output(
+                                [ffprobe, '-v', 'error', '-show_entries', 'stream=height',
+                                 '-of', 'csv=p=0', str(output)],
+                                text=True, timeout=15,
+                            )
+                            self.assertIn('180', contents.splitlines())
+                            self.assertTrue(any('audio' in line for line in subprocess.check_output(
+                                [ffprobe, '-v', 'error', '-show_entries', 'stream=codec_type',
+                                 '-of', 'csv=p=0', str(output)], text=True, timeout=15,
+                            ).splitlines()))
+                    self.assertFalse(list(root.glob('.vietfetch-video-*')))
+                finally:
+                    server.shutdown()
+                    worker.join()

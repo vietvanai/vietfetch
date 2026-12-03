@@ -69,7 +69,7 @@ Giữ nguyên toàn bộ thư mục `dist/VietFetchHost` và thư viện đi kè
 
 Mở popup VietFetch, chọn **Detect new browser downloads** và chấp nhận quyền tùy chọn **Manage your downloads**. Giữ VietFetch mở và bật **Bật tiếp nhận**. Khi trình duyệt bắt đầu một lượt tải HTTP(S) đủ điều kiện, VietFetch có thể mở hộp thoại xem lại. Trình duyệt vẫn tải theo cách bình thường. Chỉ xác nhận trong VietFetch khi bạn muốn tải thêm một bản hoặc đã dừng lượt tải bên trình duyệt. Bỏ chọn tùy chọn để thu hồi quyền.
 
-Trên trang có tệp video hoặc audio trực tiếp, bấm chuột phải trên nội dung rồi chọn **Send media file to VietFetch**. VietFetch vẫn cần URL tệp HTTP(S). Trang xem YouTube, luồng HLS/DASH và nguồn `blob:` chưa được hỗ trợ.
+Trên trang có tệp video hoặc audio trực tiếp, bấm chuột phải trên nội dung rồi chọn **Send media file to VietFetch**. VietFetch vẫn cần URL tệp HTTP(S). Link YouTube và manifest HLS/DASH có thể được gửi bằng menu liên kết hoặc popup. VietFetch mở hộp thoại **Tải video**, cần các công cụ nêu trong README. Nguồn `blob:` vẫn chưa được hỗ trợ.
 
 ## 5. Gỡ đăng ký
 

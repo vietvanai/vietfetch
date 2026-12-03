@@ -17,6 +17,7 @@ from . import __version__
 from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
+from .media import HEIGHTS, download_video, needs_media_dialog
 from .batch import preview_batch
 from .schedule import parse_time, format_time, suggested_start
 from datetime import datetime
@@ -73,6 +74,21 @@ WORDS['en'].update({
     'update_check': 'Check for updates', 'update_auto': 'Check for updates at startup',
     'update_found': 'VietFetch {version} is available. Open its GitHub release page?',
     'update_current': 'There is no newer VietFetch release.', 'update_error': 'Could not check for updates. Please try again.',
+})
+
+WORDS['vi'].update({
+    'video': 'Tải video', 'video_quality': 'Độ phân giải tối đa',
+    'video_hint': 'Dán link một video YouTube hoặc URL MP4, HLS, DASH. Cần cài yt-dlp và FFmpeg. YouTube cần thêm Node.js.',
+    'video_running': 'Đang tải và xử lý video…', 'video_cancelled': 'Đã hủy lượt tải video.',
+    'video_done': 'Đã lưu video.', 'video_failed': 'Không thể hoàn tất lượt tải video.',
+    'video_no_queue': 'Dùng mục Tải video để tải link này.',
+})
+WORDS['en'].update({
+    'video': 'Video', 'video_quality': 'Maximum resolution',
+    'video_hint': 'Use a single YouTube video link or an MP4, HLS or DASH URL. Install yt-dlp and FFmpeg. YouTube also needs Node.js.',
+    'video_running': 'Downloading and processing video…', 'video_cancelled': 'Video download cancelled.',
+    'video_done': 'Video saved.', 'video_failed': 'Could not complete the video download.',
+    'video_no_queue': 'Use Video to download this link.',
 })
 
 from .storage import app_data
@@ -176,6 +192,7 @@ class App:
         ttk.Button(top,text='+ '+self.t('new'),style='Primary.TButton',command=self.add_dialog).pack(side='right')
         ttk.Button(top,text=self.t('batch'),command=self.batch_dialog).pack(side='right',padx=7)
         self.browser_button=ttk.Button(top,text=self.t('browser'),command=self.browser_dialog); self.browser_button.pack(side='right')
+        ttk.Button(top,text=self.t('video'),command=self.video_dialog).pack(side='right',padx=(0,7))
         self.summary=ttk.Label(main,text='',style='Muted.TLabel'); self.summary.pack(anchor='w',pady=(8,18))
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
         table=ttk.Frame(body); table.pack(side='left',fill='both',expand=True)
@@ -617,6 +634,9 @@ class App:
         win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
     def add_dialog(self,initial_url=None):
         if self.closing:return
+        if initial_url and needs_media_dialog(initial_url):
+            self.video_dialog(initial_url)
+            return
         w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),670,570); w.minsize(630,560); f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
         vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
         for i,k in enumerate(vals):
@@ -634,12 +654,114 @@ class App:
         def submit(start):
             try:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
+                if needs_media_dialog(url):
+                    if not start:
+                        raise DownloadError(self.t('video_no_queue'))
+                    w.destroy()
+                    self.video_dialog(url, dest)
+                    return
                 if not dest: raise DownloadError(self.t('destination')+' is required.')
                 id=self.engine.add(url,dest,int(vals['connections'].get()),vals['checksum'].get(),int(vals['limit'].get())*1024,start=start)
                 self.selected=id; self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); w.destroy(); self.refresh()
             except (DownloadError,ValueError,OSError) as e: error.config(text=str(e))
         buttons=ttk.Frame(f); buttons.grid(row=11,column=0,columnspan=2,sticky='e',pady=12)
         ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
+    def video_dialog(self, initial_url='', initial_target=''):
+        if self.closing:
+            return
+        window = self.dialog(self.t('video'), 590, 390)
+        frame = ttk.Frame(window, padding=20)
+        frame.pack(fill='both', expand=True)
+        url = tk.StringVar(window, value=initial_url)
+        target = tk.StringVar(window, value=initial_target)
+        quality = tk.StringVar(window, value='720')
+        cancel = threading.Event()
+        result = SimpleQueue()
+        waiting = None
+
+        ttk.Label(frame, text=self.t('video_hint'), wraplength=540).pack(anchor='w')
+        ttk.Label(frame, text=self.t('url')).pack(anchor='w', pady=(12, 0))
+        url_widget = ttk.Entry(frame, textvariable=url)
+        url_widget.pack(fill='x')
+        ttk.Label(frame, text=self.t('destination')).pack(anchor='w', pady=(10, 0))
+        path_row = ttk.Frame(frame)
+        path_row.pack(fill='x')
+        path_widget = ttk.Entry(path_row, textvariable=target)
+        path_widget.pack(side='left', fill='x', expand=True)
+
+        def choose():
+            name = filedialog.asksaveasfilename(
+                parent=window, defaultextension='.mp4', filetypes=[('MP4', '*.mp4')],
+            )
+            if name:
+                target.set(name)
+
+        browse = ttk.Button(path_row, text=self.t('browse'), command=choose)
+        browse.pack(side='right', padx=(7, 0))
+        ttk.Label(frame, text=self.t('video_quality')).pack(anchor='w', pady=(10, 0))
+        quality_widget = ttk.Combobox(frame, textvariable=quality, values=HEIGHTS, state='readonly', width=8)
+        quality_widget.pack(anchor='w')
+        status = ttk.Label(frame, wraplength=540)
+        status.pack(anchor='w', pady=(12, 0))
+        actions = ttk.Frame(frame)
+        actions.pack(side='bottom', fill='x')
+        controls = (url_widget, path_widget, browse)
+
+        def poll_media():
+            nonlocal waiting
+            waiting = None
+            try:
+                message = result.get_nowait()
+            except Empty:
+                waiting = window.after(150, poll_media)
+                return
+            status.configure(text=message)
+            start.configure(state='normal')
+            quality_widget.configure(state='readonly')
+            stop.configure(state='disabled')
+            for widget in controls:
+                widget.configure(state='normal')
+
+        def launch():
+            nonlocal waiting
+            link, dest, height = url.get().strip(), target.get().strip(), int(quality.get())
+            if not dest:
+                status.configure(text=self.t('destination'))
+                return
+            cancel.clear()
+            messages = {key: self.t(key) for key in ('video_done', 'video_cancelled', 'video_failed')}
+
+            def run():
+                try:
+                    success = download_video(link, dest, height, cancel)
+                    result.put(messages['video_done' if success else 'video_cancelled'])
+                except DownloadError as error:
+                    result.put(str(error))
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    result.put(messages['video_failed'])
+
+            status.configure(text=self.t('video_running'))
+            for widget in (*controls, quality_widget, start):
+                widget.configure(state='disabled')
+            stop.configure(state='normal')
+            worker = threading.Thread(target=run, name='VietFetchVideo')
+            worker.start()
+            waiting = window.after(150, poll_media)
+
+        def destroy(event):
+            if event.widget is window:
+                cancel.set()
+                if waiting is not None:
+                    window.after_cancel(waiting)
+
+        start = ttk.Button(actions, text=self.t('video'), command=launch, style='Primary.TButton')
+        start.pack(side='right')
+        stop = ttk.Button(actions, text=self.t('cancel'), state='disabled', command=cancel.set)
+        stop.pack(side='right', padx=7)
+        ttk.Button(actions, text=self.t('close'), command=window.destroy).pack(side='left')
+        window.bind('<Destroy>', destroy, add='+')
+        url_widget.focus_set()
+
     def batch_dialog(self):
         if self.closing:return
         w=self.dialog(self.t('batch'),740,600); w.minsize(650,570); f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)

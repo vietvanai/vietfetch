@@ -158,6 +158,28 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual((self.folder/'a.pdf').read_bytes(),DATA);self.assertEqual((self.folder/'b.zip').read_bytes(),DATA)
         self.assertTrue(any('Commands issued: 2' in x.cget('text') for x in descendants(w) if isinstance(x,ttk.Label)))
 
+    def test_youtube_browser_offer_routes_to_video_confirmation(self):
+        from unittest.mock import patch
+
+        url = 'https://www.youtube.com/watch?v=YE7VzlLtp-4'
+        with patch('flowdown.app.download_video', return_value=True) as download:
+            self.app.add_dialog(initial_url=url)
+            self.root.update()
+            dialog = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+            self.assertEqual(dialog.title(), 'Video')
+            entries = [w for w in descendants(dialog) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox)]
+            self.assertEqual(entries[0].get(), url)
+            download.assert_not_called()
+            target = str(self.folder/'video.mp4')
+            entries[1].insert(0, target)
+            next(w for w in descendants(dialog) if isinstance(w, ttk.Button) and w.cget('text') == 'Video').invoke()
+            self.wait(lambda: any(
+                isinstance(w, ttk.Label) and w.cget('text') == 'Video saved.'
+                for w in descendants(dialog)
+            ))
+            self.assertEqual(download.call_args.args[:3], (url, target, 720))
+            self.assertFalse(self.engine.list())
+
     def test_update_check_opens_github_only_with_consent(self):
         from unittest.mock import patch
 
