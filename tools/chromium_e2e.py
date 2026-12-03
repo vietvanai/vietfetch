@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
@@ -131,6 +132,34 @@ def verify(page, app, engine, server, target):
     print('Disabling handoff invalidates the browser connection.', flush=True)
 
 
+def exercise_download_event(context, app, engine, server):
+    handoff(app, True)
+    count = len(engine.list())
+    page = context.new_page()
+    origin = f'http://127.0.0.1:{server.server_port}'
+    page.route(
+        f'{origin}/browser-qa',
+        lambda route: route.fulfill(
+            content_type='text/html',
+            body='<a href="/file" download="browser-copy.bin">Download fixture</a>',
+        ),
+    )
+    page.goto(f'{origin}/browser-qa')
+    with page.expect_download() as pending:
+        page.get_by_role('link', name='Download fixture').click()
+    wait_gui(app.root, lambda: dialog(app.root, 'Review browser link'), 'automatic offer')
+    window = dialog(app.root, 'Review browser link')
+    url = next(widget for widget in descendants(window) if isinstance(widget, ttk.Entry))
+    assert url.get() == f'{origin}/file'
+    button(window, 'Cancel').invoke()
+    app.root.update()
+    assert len(engine.list()) == count
+    with pending.value.path().open('rb') as file:
+        assert sha256(file.read()).hexdigest() == SHA
+    handoff(app, False)
+    print('Real Chromium download produced an automatic offer and completed independently.', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', type=Path, help='Built VietFetch console host')
@@ -147,35 +176,44 @@ def main():
     with tempfile.TemporaryDirectory(prefix='vf-browser-qa-') as tmp, ExitStack() as cleanup:
         folder = Path(tmp).resolve()
         env, library, profile = registration(folder, args, cleanup)
-        with Server() as server:
-            worker = Thread(target=server.serve_forever, daemon=True)
-            worker.start()
-            cleanup.callback(worker.join, 5)
-            cleanup.callback(server.shutdown)
-            root = tk.Tk()
-            cleanup.callback(root.destroy)
-            engine = Engine(library)
-            cleanup.callback(engine.close)
-            app = App(root, engine, 'en', 'light')
-            root.update()
+        server = cleanup.enter_context(Server())
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        cleanup.callback(worker.join, 5)
+        cleanup.callback(server.shutdown)
+        root = tk.Tk()
+        cleanup.callback(root.destroy)
+        engine = Engine(library)
+        cleanup.callback(engine.close)
+        app = App(root, engine, 'en', 'light')
+        root.update()
 
-            extension = str(ROOT/'browser/chromium')
-            with sync_playwright() as playwright:
-                context = playwright.chromium.launch_persistent_context(
-                    str(profile), executable_path=args.browser_executable, headless=False,
-                    env=env, chromium_sandbox=True, timeout=30_000, args=[
-                        '--disable-extensions-except='+extension, '--load-extension='+extension,
-                        '--disable-background-networking', '--disable-sync',
-                        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
-                    ],
-                )
-                try:
-                    page = context.new_page()
-                    page.set_default_timeout(12_000)
-                    page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
-                    verify(page, app, engine, server, folder/'verified.bin')
-                finally:
-                    context.close()
+        # A disposable fixture pregrants downloads so the real onCreated
+        # event can be exercised. The shipped manifest stays opt-in.
+        extension_dir = folder/'chromium-fixture'
+        shutil.copytree(ROOT/'browser/chromium', extension_dir)
+        manifest_path = extension_dir/'manifest.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        manifest['permissions'].extend(manifest.pop('optional_permissions'))
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        extension = str(extension_dir)
+        with sync_playwright() as playwright:
+            context = playwright.chromium.launch_persistent_context(
+                str(profile), executable_path=args.browser_executable, headless=False,
+                env=env, chromium_sandbox=True, timeout=30_000, args=[
+                    '--disable-extensions-except='+extension, '--load-extension='+extension,
+                    '--disable-background-networking', '--disable-sync',
+                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+                ],
+            )
+            try:
+                page = context.new_page()
+                page.set_default_timeout(12_000)
+                page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
+                verify(page, app, engine, server, folder/'verified.bin')
+                exercise_download_event(context, app, engine, server)
+            finally:
+                context.close()
     print('Real browser acceptance passed.', flush=True)
 
 

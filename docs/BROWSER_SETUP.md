@@ -65,6 +65,12 @@ Giữ nguyên toàn bộ thư mục `dist/VietFetchHost` và thư viện đi kè
 3. Trong desktop, kiểm tra URL và chọn đích, có thể nhập SHA-256 kỳ vọng, chọn **Thêm và tải** hoặc **Chỉ thêm**. Cancel không tạo job hay gửi request tải. Kiểm tra kết quả file với checksum nguồn tin cậy nếu có.
 4. Thử tắt tiếp nhận; gửi lại URL phải bị từ chối. Đóng app và thử ping; không được tự mở app. Kiểm thử đường dẫn dài, profile khác, link có query, cửa sổ nhỏ, dark mode, macOS Apple Silicon/Intel và Windows x64/arm64 trước phát hành chính thức.
 
+### Phát hiện lượt tải mới trên Chrome, Edge và Brave
+
+Mở popup VietFetch, chọn **Detect new browser downloads** và chấp nhận quyền tùy chọn **Manage your downloads**. Giữ VietFetch mở và bật **Bật tiếp nhận**. Khi trình duyệt bắt đầu một lượt tải HTTP(S) đủ điều kiện, VietFetch có thể mở hộp thoại xem lại. Trình duyệt vẫn tải theo cách bình thường. Chỉ xác nhận trong VietFetch khi bạn muốn tải thêm một bản hoặc đã dừng lượt tải bên trình duyệt. Bỏ chọn tùy chọn để thu hồi quyền.
+
+Trên trang có tệp video hoặc audio trực tiếp, bấm chuột phải trên nội dung rồi chọn **Send media file to VietFetch**. VietFetch vẫn cần URL tệp HTTP(S). Trang xem YouTube, luồng HLS/DASH và nguồn `blob:` chưa được hỗ trợ.
+
 ## 5. Gỡ đăng ký
 
 Tắt handoff trong app, gỡ extension khỏi profile test. Chạy lại đúng lệnh đăng ký (giữ nguyên --host/--extension-id nếu có) và bổ sung `--remove --apply`, ví dụ:

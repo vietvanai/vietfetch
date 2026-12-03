@@ -33,3 +33,37 @@ document.getElementById('form').addEventListener('submit', e => {
   send('offer', url);
 });
 document.getElementById('check').addEventListener('click', () => send('ping'));
+
+const capture = document.getElementById('capture');
+const captureStatus = document.getElementById('capture-status');
+const capturePermission = {permissions: ['downloads']};
+
+async function refreshCapturePermission() {
+  try {
+    capture.checked = await chrome.permissions.contains(capturePermission);
+    capture.disabled = false;
+  } catch {
+    captureStatus.textContent = 'Could not read browser download permission.';
+  }
+}
+
+capture.addEventListener('change', async () => {
+  const enabled = capture.checked;
+  capture.disabled = true;
+  captureStatus.textContent = '';
+  try {
+    if (enabled) {
+      if (!await chrome.permissions.request(capturePermission)) {
+        captureStatus.textContent = 'Download detection was not enabled.';
+      }
+    } else {
+      await chrome.permissions.remove(capturePermission);
+    }
+  } catch {
+    captureStatus.textContent = 'Could not change browser download permission.';
+  } finally {
+    await refreshCapturePermission();
+  }
+});
+
+refreshCapturePermission();
