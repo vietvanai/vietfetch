@@ -2,12 +2,14 @@ name: VietFetch native preview builds
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feat/remember-appearance]
 permissions:
   contents: read
 concurrency:
   group: native-preview-${{ github.ref }}
   cancel-in-progress: true
+env:
+  PYTHONUTF8: "1"
 jobs:
   preview:
     strategy:
