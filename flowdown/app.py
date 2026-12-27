@@ -242,8 +242,23 @@ class App:
     def state_matches(self,key,st):
         return key=='all' or (key=='active' and st in ACTIVE and st!='queued') or (key=='attention' and st in ('error','needs_link')) or (key=='queued' and st=='retry_wait') or st==key
     def set_filter(self,key): self.filter=key; self.refresh()
-    def toggle_theme(self): self.theme='dark' if self.theme=='light' else 'light'; self.build()
-    def toggle_language(self): self.lang='en' if self.lang=='vi' else 'vi'; self.build()
+    def toggle_theme(self):
+        self.theme = 'dark' if self.theme == 'light' else 'light'
+        self._apply_appearance(theme=self.theme)
+
+    def toggle_language(self):
+        self.lang = 'en' if self.lang == 'vi' else 'vi'
+        self._apply_appearance(lang=self.lang)
+
+    def _apply_appearance(self, **changes):
+        self.build()
+        try:
+            self.engine.save_appearance(**changes)
+        except DownloadError:
+            message = ('Không thể lưu thay đổi. Lựa chọn này chỉ áp dụng cho phiên hiện tại.'
+                       if self.lang == 'vi' else
+                       'Could not save this change. It applies only to this session.')
+            messagebox.showwarning('VietFetch', message, parent=self.root)
     def matches(self,r,search):
         st=r['state']; f=self.filter
         return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and search in r['name'].casefold()
@@ -685,11 +700,12 @@ class App:
         check()
 
 def main():
-    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en'),default='vi'); parser.add_argument('--theme',choices=('light','dark'),default='light'); parser.add_argument('--smoke-test',type=Path,help='Run isolated UI/asset check and create a new JSON report.'); args=parser.parse_args()
+    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en')); parser.add_argument('--theme',choices=('light','dark')); parser.add_argument('--smoke-test',type=Path,help='Run isolated UI/asset check and create a new JSON report.'); args=parser.parse_args()
     if args.smoke_test is not None:
         from .smoke import run
         return run(args.smoke_test)
     root=tk.Tk()
     try:engine=Engine(args.data_dir)
     except (DownloadError,OSError) as e:messagebox.showerror('VietFetch',str(e),parent=root);root.destroy();return 1
-    App(root,engine,args.lang,args.theme); root.mainloop();return 0
+    lang, theme = engine.appearance()
+    App(root,engine,args.lang or lang,args.theme or theme); root.mainloop();return 0
