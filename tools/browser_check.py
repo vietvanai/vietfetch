@@ -39,14 +39,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in ('/accept', '/decline'):
             self.send_error(404)
             return
-        self.send_response(200)
+        start, end = 0, len(DATA)-1
+        if self.headers.get('Range'):
+            first, last = self.headers['Range'].removeprefix('bytes=').split('-')
+            start = int(first)
+            end = int(last) if last else end
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes {start}-{end}/{len(DATA)}')
+        else:
+            self.send_response(200)
+        self.send_header('ETag','"fixture-1"')
+        self.send_header('Accept-Ranges','bytes')
         self.send_header('Content-Type', 'application/octet-stream')
-        self.send_header('Content-Disposition', 'attachment; filename="vietfetch-test.bin"')
-        self.send_header('Content-Length', str(len(DATA)))
+        self.send_header('Content-Disposition', 'attachment; filename="vietfetch-%s.bin"' % self.path[1:])
+        self.send_header('Content-Length', str(end-start+1))
         self.end_headers()
         try:
-            for i in range(0, len(DATA), 32768):
-                self.wfile.write(DATA[i:i+32768])
+            for i in range(start, end+1, 32768):
+                self.wfile.write(DATA[i:min(i+32768,end+1)])
                 time.sleep(.025)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -88,10 +98,12 @@ def run(kind, binary, tmp):
   const base = %s;
   const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
   chrome.downloads.onChanged.addListener(delta => {
-    const state = delta.state?.current;
-    if (state !== 'complete' && state !== 'interrupted') return;
+    if (!delta.state && !delta.paused && !delta.error) return;
     chrome.downloads.search({id:delta.id}, rows => {
-      if (rows?.[0]?.url.startsWith(base+'/')) report(rows[0].url.slice(base.length+1)+'-'+state);
+      const row = rows?.[0];
+      if (!row?.url.startsWith(base+'/')) return;
+      const state = row.paused ? 'paused' : row.state;
+      report(row.url.slice(base.length+1)+'-'+state);
     });
   });
   chrome.runtime.onInstalled.addListener(() => {
@@ -114,6 +126,10 @@ def run(kind, binary, tmp):
                    '--pref=browser.helperApps.neverAsk.saveToDisk=application/octet-stream']
     else:
         profile = descriptor.parent.parent
+        defaults = profile/'Default'
+        defaults.mkdir(exist_ok=True)
+        (defaults/'Preferences').write_text(json.dumps({'download':{
+            'prompt_for_download':False,'default_directory':str(home/'Downloads')}}))
         command = [binary, '--user-data-dir='+str(profile),'--load-extension='+str(extension),
                    '--no-first-run','--no-default-browser-check','about:blank']
     engine = Engine(state)

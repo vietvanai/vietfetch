@@ -23,8 +23,14 @@ chrome.contextMenus.onClicked.addListener(info => {
 
 // Optional downloads permission is the user's capture switch. No history scan.
 const pending = new Map();
+function pausedTransfer(item) {
+  // Firefox can report a paused transfer as interrupted.
+  return item?.paused === true && (item.state === 'in_progress' ||
+    (item.state === 'interrupted' && item.canResume !== false));
+}
+
 function eligible(item) {
-  if (!item || item.state !== 'in_progress' || item.incognito || item.byExtensionId ||
+  if (!item || (item.state !== 'in_progress' && !pausedTransfer(item)) || item.incognito || item.byExtensionId ||
       (item.danger && item.danger !== 'safe')) return false;
   try {
     const url = new URL(item.url);
@@ -62,7 +68,7 @@ function beginCapture(item) {
     const warn = () => badge('!', 'Kiểm tra lượt tải trong trình duyệt');
     inspect(id, latest => {
       if (!latest) return warn();
-      if (latest.state !== 'in_progress' || !latest.paused) return;
+      if (!pausedTransfer(latest)) return;
       try {
         const method = accepted ? 'cancel' : 'resume';
         chrome.downloads[method](id, () => {
@@ -98,7 +104,13 @@ function beginCapture(item) {
 }
 
 function changed(delta) {
-  if (delta.paused?.current === false || (delta.state && delta.state.current !== 'in_progress')) {
+  if (!pending.has(delta.id)) return;
+  if (delta.state?.current === 'interrupted' && delta.paused?.current !== false) {
+    const finish = pending.get(delta.id);
+    inspect(delta.id, item => {
+      if (item && !item.paused && item.state === 'interrupted') finish(false, true);
+    });
+  } else if (delta.paused?.current === false || delta.state?.current === 'complete') {
     pending.get(delta.id)?.(false, true);
   } else if (delta.danger && delta.danger.current !== 'safe') {
     pending.get(delta.id)?.(false);

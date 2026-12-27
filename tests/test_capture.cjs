@@ -20,6 +20,10 @@ for (const kind of ['chromium','firefox']) {
     pause(id, cb) {
       actions.push('pause');
       items.get(id).paused = true;
+      if (kind === 'firefox') {
+        Object.assign(items.get(id), {state:'interrupted',canResume:true});
+        downloads.onChanged.fire({id,state:{current:'interrupted'},paused:{current:true}});
+      }
       cb();
     },
     resume(id,cb) { actions.push('resume'); cb(); },
