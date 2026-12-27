@@ -1,0 +1,159 @@
+"""Linux integration test for the installed browser binary. Run under Xvfb in CI."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from flowdown.browser_bridge import BrowserBridge, Capture, HOST
+from flowdown.engine import Engine
+from tools.register_browser import location, manifest
+
+DATA = bytes(range(256)) * 16384
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith('/result/'):
+            self.server.results.add(self.path)
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path in ('/page/accept', '/page/decline'):
+            body = ('<html><body><a id="link" href="'+self.path[5:]+'">Download</a>'
+                    '<script>document.getElementById("link").click()</script></body></html>').encode()
+            self.send_response(200)
+            self.send_header('Content-Type','text/html')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path not in ('/accept', '/decline'):
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Disposition', 'attachment; filename="vietfetch-test.bin"')
+        self.send_header('Content-Length', str(len(DATA)))
+        self.end_headers()
+        try:
+            for i in range(0, len(DATA), 32768):
+                self.wfile.write(DATA[i:i+32768])
+                time.sleep(.025)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+def wait_for(check, message, duration=30):
+    end = time.monotonic() + duration
+    while time.monotonic() < end:
+        result = check()
+        if result:
+            return result
+        time.sleep(.1)
+    raise AssertionError(message)
+
+
+def run(kind, binary, tmp):
+    # Isolate the OS registration, browser profile and download directory.
+    home = tmp/'home'
+    (home/'Downloads').mkdir(parents=True)
+    config = home/'.config'
+    data = home/'.local/share'
+    state = data/'FlowDown'
+    env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data))
+    server = ThreadingHTTPServer(('127.0.0.1',0), Handler)
+    server.results = set()
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    extension = tmp/'extension'
+    firefox = kind == 'firefox'
+    shutil.copytree(ROOT/'browser'/('firefox' if firefox else 'chromium'),extension)
+    # Pre-grant downloads in this test copy only. No changes to shipping permissions.
+    metadata = extension/'manifest.json'
+    m = json.loads(metadata.read_text())
+    m['permissions'].extend(m.pop('optional_permissions'))
+    metadata.write_text(json.dumps(m))
+    with (extension/'background.js').open('a') as out:
+        out.write("""
+;(() => {
+  const base = %s;
+  const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
+  chrome.downloads.onChanged.addListener(delta => {
+    const state = delta.state?.current;
+    if (state !== 'complete' && state !== 'interrupted') return;
+    chrome.downloads.search({id:delta.id}, rows => {
+      if (rows?.[0]?.url.startsWith(base+'/')) report(rows[0].url.slice(base.length+1)+'-'+state);
+    });
+  });
+  chrome.runtime.onInstalled.addListener(() => {
+    report('installed');
+    chrome.tabs.create({url:base+'/page/accept'});
+    chrome.tabs.create({url:base+'/page/decline'});
+  });
+})();
+""" % json.dumps(base))
+    host = tmp/'native-host'
+    import shlex
+    host.write_text('#!/bin/sh\nexec '+shlex.join([sys.executable,str(ROOT/'launch_host.py')])+' "$@"\n')
+    host.chmod(0o700)
+    descriptor, _ = location(kind,platform='linux',home=home,config=config)
+    descriptor.parent.mkdir(parents=True, exist_ok=True)
+    descriptor.write_text(json.dumps(manifest(kind,host)))
+    if firefox:
+        command = ['web-ext','run','--firefox',binary,'--source-dir',str(extension),'--no-reload',
+                   '--pref=browser.download.useDownloadDir=true','--pref=browser.download.folderList=1',
+                   '--pref=browser.helperApps.neverAsk.saveToDisk=application/octet-stream']
+    else:
+        profile = descriptor.parent.parent
+        command = [binary, '--user-data-dir='+str(profile),'--load-extension='+str(extension),
+                   '--no-first-run','--no-default-browser-check','about:blank']
+    engine = Engine(state)
+    bridge = BrowserBridge(state)
+    proc = subprocess.Popen(command,env=env,start_new_session=True)
+    try:
+        wait_for(lambda: '/result/installed' in server.results,'Extension did not load')
+        received = set()
+        target = tmp/'accepted.bin'
+        for _ in range(2):
+            item = wait_for(bridge.take,'No capture from browser')
+            assert isinstance(item,Capture) and item.url in (base+'/accept',base+'/decline')
+            assert item.url not in received
+            received.add(item.url)
+            if item.url.endswith('/accept'):
+                assert item.commit(lambda: engine.add(item.url,target))
+            else:
+                item.decline()
+        wait_for(lambda: target.is_file(),'Engine did not complete')
+        assert target.read_bytes()==DATA
+        wait_for(lambda: '/result/accept-interrupted' in server.results,'Browser copy not cancelled')
+        wait_for(lambda: '/result/decline-complete' in server.results,'Browser did not resume')
+        assert '/result/accept-complete' not in server.results
+        assert len(engine.list())==1
+        print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed')
+    finally:
+        print('Browser events:',sorted(server.results))
+        if proc.poll() is None:
+            os.killpg(proc.pid,signal.SIGTERM)
+            proc.wait(timeout=10)
+        bridge.close()
+        engine.close()
+        server.shutdown()
+        server.server_close()
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('browser',choices=['chrome','edge','brave','firefox'])
+    parser.add_argument('binary')
+    args=parser.parse_args()
+    with tempfile.TemporaryDirectory() as folder:
+        run(args.browser,args.binary,Path(folder))
