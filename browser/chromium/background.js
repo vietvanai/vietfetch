@@ -108,7 +108,7 @@ function changed(delta) {
   if (delta.state?.current === 'interrupted' && delta.paused?.current !== false) {
     const finish = pending.get(delta.id);
     inspect(delta.id, item => {
-      if (item && !item.paused && item.state === 'interrupted') finish(false, true);
+      if (item && item.state === 'interrupted' && !pausedTransfer(item)) finish(false, true);
     });
   } else if (delta.paused?.current === false || delta.state?.current === 'complete') {
     pending.get(delta.id)?.(false, true);

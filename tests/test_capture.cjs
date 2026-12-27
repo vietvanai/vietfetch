@@ -85,6 +85,12 @@ for (const kind of ['chromium','firefox']) {
   downloads.onChanged.fire({id:manual.id,paused:{current:false}});
   port.onMessage.fire({ok:true,code:'accepted'});
   assert.deepEqual(actions.splice(0),['pause','capture']);
+  const cancelled=start();
+  Object.assign(cancelled,{state:'interrupted',paused:true,canResume:false,error:'USER_CANCELED'});
+  downloads.onChanged.fire({id:cancelled.id,state:{current:'interrupted'}});
+  assert.equal(timers.size,0);
+  port.onMessage.fire({ok:true,code:'accepted'});
+  assert.deepEqual(actions.splice(0),['pause','capture']);
   fail=true;
   start();
   assert.deepEqual(actions.splice(0),['pause','resume']);

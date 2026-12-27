@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path in ('/page/accept', '/page/decline'):
+        if self.path in ('/page/accept', '/page/decline', '/page/manual'):
             body = ('<html><body><a id="link" href="'+self.path[5:]+'">Download</a>'
                     '<script>document.getElementById("link").click()</script></body></html>').encode()
             self.send_response(200)
@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path not in ('/accept', '/decline'):
+        if self.path not in ('/accept', '/decline', '/manual'):
             self.send_error(404)
             return
         start, end = 0, len(DATA)-1
@@ -96,6 +96,7 @@ def run(kind, binary, tmp):
         out.write("""
 ;(() => {
   const base = %s;
+  let manualStarted = false;
   const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
   chrome.downloads.onChanged.addListener(delta => {
     if (!delta.state && !delta.paused && !delta.error) return;
@@ -103,6 +104,10 @@ def run(kind, binary, tmp):
       const row = rows?.[0];
       if (!row?.url.startsWith(base+'/')) return;
       const key = row.url.slice(base.length+1);
+      if (key === 'manual' && row.paused && !manualStarted) {
+        manualStarted = true;
+        setTimeout(() => chrome.downloads.cancel(row.id), 1800);
+      }
       const error = row.error || delta.error?.current || 'none';
       report(key+'-'+row.state+'-'+(row.paused?'paused':'active')+'-'+error);
       // Chromium may keep paused=true on terminal cancellation.
@@ -115,6 +120,7 @@ def run(kind, binary, tmp):
     report('installed');
     chrome.tabs.create({url:base+'/page/accept'});
     chrome.tabs.create({url:base+'/page/decline'});
+    chrome.tabs.create({url:base+'/page/manual'});
   });
 })();
 """ % json.dumps(base))
@@ -144,15 +150,22 @@ def run(kind, binary, tmp):
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load')
         received = set()
         target = tmp/'accepted.bin'
-        for _ in range(2):
+        manual = None
+        for _ in range(3):
             item = wait_for(bridge.take,'No capture from browser')
-            assert isinstance(item,Capture) and item.url in (base+'/accept',base+'/decline')
+            assert isinstance(item,Capture) and item.url in (base+'/accept',base+'/decline',base+'/manual')
             assert item.url not in received
             received.add(item.url)
             if item.url.endswith('/accept'):
                 assert item.commit(lambda: engine.add(item.url,target))
+            elif item.url.endswith('/manual'):
+                manual = item
             else:
                 item.decline()
+        assert manual is not None
+        wait_for(lambda: '/result/manual-cancelled' in server.results,'Browser did not cancel manual item')
+        wait_for(lambda: not manual.pending(),'Cancelled browser item still offered to the user',10)
+        assert manual.commit(lambda: engine.add(manual.url,tmp/'unexpected.bin')) is None
         wait_for(lambda: target.is_file(),'Engine did not complete')
         assert target.read_bytes()==DATA
         wait_for(lambda: '/result/accept-cancelled' in server.results,'Browser copy not cancelled')
@@ -163,7 +176,7 @@ def run(kind, binary, tmp):
         wait_for(fallback.is_file,'Browser output missing',5)
         assert fallback.read_bytes()==DATA
         assert len(engine.list())==1
-        print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed')
+        print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed; manual cancel respected')
     finally:
         print('Browser events:',sorted(server.results))
         if proc.poll() is None:
