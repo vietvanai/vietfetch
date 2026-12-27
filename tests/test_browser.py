@@ -97,6 +97,7 @@ class RegistrationTests(unittest.TestCase):
             expected = {'contextMenus', 'nativeMessaging', 'activeTab'}
             if kind == 'chromium': expected.add('scripting')
             self.assertEqual(set(m['permissions']), expected);self.assertNotIn('host_permissions',m);self.assertNotIn('content_scripts',m);self.assertNotIn('externally_connectable',m)
+            self.assertEqual(m.get('optional_permissions'), ['downloads'])
             self.assertTrue((ROOT/'browser'/kind/'popup.js').is_file())
     def test_allowlist_and_paths(self):
         for browser in BROWSERS:

@@ -81,7 +81,7 @@ WORDS['en'].update({
 })
 
 from .storage import app_data
-from .browser_bridge import BrowserBridge
+from .browser_bridge import BrowserBridge, Capture
 from .categories import CATEGORIES, category_for
 
 ASSETS=Path(__file__).resolve().parent/'assets'
@@ -186,7 +186,7 @@ WORDS['vi'].update(
     login_error='Không thể cập nhật mục tự khởi động. Kiểm tra quyền và đường dẫn đã đăng ký.',
     recovery='Đã khôi phục {ok} lượt. Cần kiểm tra thêm {skip} lượt trong mục Cần xử lý.',
     review_many='Liên kết từ trình duyệt. Kiểm tra từng URL và thư mục lưu trước khi xác nhận. Mỗi dòng là một URL riêng.',
-    browser_hint='Cài tiện ích và đăng ký chương trình kết nối. Có thể bật tiếp nhận khi mở ứng dụng trong Cài đặt tải. Luôn xác nhận trước khi tải.',
+    browser_hint='Cài tiện ích và đăng ký chương trình kết nối. Bật tiếp nhận tại đây, sau đó bật “Tự động bắt lượt tải” trong tiện ích. Xác nhận trong 90 giây hoặc tiếp tục bằng trình duyệt.',
     schedule_hint='Giữ ứng dụng mở. Sau khi khởi động lại, lịch cần URL đã lưu bảo mật và tùy chọn khôi phục hoặc xác nhận thủ công.')
 WORDS['en'].update(
     login='Open VietFetch at sign-in', restore='Restore queue using securely saved URLs',
@@ -195,8 +195,12 @@ WORDS['en'].update(
     login_error='Cannot change the login entry. Check permissions and registered paths.',
     recovery='Restored {ok} downloads. Review {skip} remaining items under Needs attention.',
     review_many='Review these browser links and destination before confirming. Each line is a literal URL.',
-    browser_hint='Install the extension and register the native host. Enable handoff at startup in Download settings. Downloads require confirmation.',
+    browser_hint='Install the extension and register the native host. Enable handoff here and turn on automatic capture in the extension. Confirm within 90 seconds or continue in your browser.',
     schedule_hint='Keep the app open. After restart, schedules require a saved URL and queue restoration or manual confirmation.')
+
+
+WORDS['vi'].update(in_browser='Dùng trình duyệt', captured='Trình duyệt đang tạm dừng. Còn {n} giây để chọn VietFetch. Đóng cửa sổ để tiếp tục trong trình duyệt.')
+WORDS['en'].update(in_browser='Use browser', captured='Browser download paused. Choose VietFetch within {n} seconds. Close to resume in your browser.')
 
 
 def repeat_key(days):
@@ -938,7 +942,8 @@ class App:
             url=self.bridge.take()
             if url is not None:
                 self.root.deiconify(); self.root.lift()
-                if isinstance(url, list):
+                if isinstance(url, Capture): self.add_dialog(initial_url=url.url, capture=url)
+                elif isinstance(url, list):
                     self.batch_dialog(url)
                 else:
                     self.add_dialog(initial_url=url)
@@ -1180,7 +1185,7 @@ class App:
         win=tk.Toplevel(self.root); win.title(title); self.root.update_idletasks()
         x=self.root.winfo_rootx()+max(0,(self.root.winfo_width()-width)//2); y=self.root.winfo_rooty()+max(0,(self.root.winfo_height()-height)//2)
         win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
-    def add_dialog(self,initial_url=None):
+    def add_dialog(self,initial_url=None,capture=None):
         if self.closing:return
         w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),670,570); w.minsize(630,560); f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
         vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
@@ -1188,6 +1193,7 @@ class App:
             ttk.Label(f,text=self.t(k)).grid(row=i*2,column=0,columnspan=2,sticky='w',pady=(7,3)); ent=ttk.Entry(f,textvariable=vals[k]); ent.grid(row=i*2+1,column=0,sticky='ew',padx=(0,8));
             if k=='url':
                 ent.focus_set()
+                if capture: ent.configure(state='readonly')
                 if not initial_url:
                     def paste():
                         try:
@@ -1205,6 +1211,27 @@ class App:
                 ttk.Button(f,text=self.t('browse'),command=browse).grid(row=i*2+1,column=1)
         f.columnconfigure(0,weight=1)
         error=ttk.Label(f,text=self.t('browser_confirm_hint') if initial_url else '',foreground=self.c['danger'],wraplength=600); error.grid(row=10,column=0,columnspan=2,sticky='w',pady=(8,0))
+        if capture:
+            timer = None
+            def countdown():
+                nonlocal timer
+                timer = None
+                if not capture.pending():
+                    w.destroy()
+                    return
+                self_hint.configure(text=self.t('captured').format(n=max(1,int(capture.deadline-time.monotonic()+.99))))
+                timer = w.after(300,countdown)
+            def end_review(event):
+                if event.widget is w:
+                    if timer is not None: w.after_cancel(timer)
+                    capture.decline()
+            w.bind('<Destroy>',end_review,add='+')
+            self_hint = ttk.Label(f,wraplength=590,style='Muted.TLabel')
+            self_hint.grid(row=11,column=0,columnspan=2,sticky='w')
+            error.configure(text='')
+            w.geometry('680x630')
+            countdown()
+            if not capture.pending(): return
         root = Path.home() / 'Downloads'
         reserved = {row['target'].casefold() for row in self.current.values()}
         automatic = [None]
@@ -1214,6 +1241,9 @@ class App:
             try:
                 url = validate_url(vals['url'].get())
                 name = suggested_name(url)
+                if capture and capture.name:
+                    from urllib.parse import quote
+                    name = suggested_name('https://local/' + quote(capture.name, safe=''))
                 path = available_path(category_dir(root, name), name, reserved)
                 automatic[0] = str(path)
             except (DownloadError, ValueError, OSError):
@@ -1228,13 +1258,18 @@ class App:
                 connections, limit = int(vals['connections'].get()), int(vals['limit'].get())*1024
                 if dest == automatic[0]:
                     root.mkdir(exist_ok=True)
-                    category_dir(root, suggested_name(url), create=True)
-                id=self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start)
+                    category_dir(root, Path(dest).name, create=True)
+                def add():
+                    return self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start)
+                id = capture.commit(add) if capture else add()
+                if id is None:
+                    w.destroy()
+                    return
                 self.selected=id; w.destroy(); self.clear_filters(); self.tree.see(id)
                 if start: self.open_monitor(id)
             except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
-        buttons=ttk.Frame(f); buttons.grid(row=11,column=0,columnspan=2,sticky='e',pady=12)
-        ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
+        buttons=ttk.Frame(f); buttons.grid(row=12,column=0,columnspan=2,sticky='e',pady=12)
+        ttk.Button(buttons,text=self.t('in_browser' if capture else 'cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
     def batch_dialog(self, browser_urls=None):
         if self.closing:return
         w=self.dialog(self.t('batch'),740,600); w.minsize(650,570); f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)

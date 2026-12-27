@@ -8,7 +8,18 @@
 
 Tải lại tiện ích sau khi cập nhật và xem quyền mới `activeTab` (cùng `scripting` trên Chromium). Khi bạn mở tiện ích, VietFetch đọc tối đa 5.000 liên kết trong trang chính của tab hiện tại để gợi ý tối đa 100 URL HTTP(S) có thuộc tính tải xuống hoặc đuôi tệp thông dụng. Chọn một mục để điền URL, kiểm tra địa chỉ rồi nhấn **Kiểm tra trong VietFetch**. Chỉ URL bạn gửi được chuyển sang ứng dụng.
 
-Không tự chặn lượt tải của trình duyệt. Chọn liên kết trong tiện ích trước khi nhấp tải trên trang để tránh tải hai lần. Nếu trang bị hạn chế hoặc nút tải không có liên kết trực tiếp, hãy dán URL hợp lệ nếu có.
+### Tự động bắt lượt tải (tùy chọn)
+
+1. Cập nhật đồng thời ứng dụng, chương trình kết nối và tiện ích. Làm theo các bước cài đặt bên dưới rồi bấm **Kiểm tra kết nối** trong tiện ích.
+2. Trong VietFetch chọn **Trình duyệt → Bật tiếp nhận**. Có thể bật tiếp nhận mỗi khi mở ứng dụng trong **Cài đặt tải**.
+3. Mở tiện ích, bật **Tự động bắt lượt tải** và chấp thuận quyền quản lý tải xuống. Tùy chọn mặc định tắt. Quyền này cho phép tiện ích quan sát các lượt tải mới và điều khiển chúng, không giới hạn ở tab đang mở.
+4. Nhấp nút tải trên trang. Khi trình duyệt tạo một lượt tải HTTP(S) đủ điều kiện, tiện ích thử tạm dừng và gửi URL cùng tên tệp sang VietFetch. Trong 90 giây, chọn **Tải ngay** hoặc **Tải sau**. Sau khi ứng dụng thêm thành công, tiện ích yêu cầu hủy chính lượt tải đã tạm dừng. **Tải sau** giữ một bản ghi tạm dừng trong VietFetch.
+5. Chọn **Dùng trình duyệt**, đóng cửa sổ hoặc đợi hết giờ để tiếp tục bằng trình duyệt. Nếu ứng dụng không kết nối, hàng chờ đầy hoặc không nhận được xác nhận, tiện ích yêu cầu tiếp tục lượt tải gốc. Nếu biểu tượng hiện dấu !, hãy kiểm tra danh sách tải của trình duyệt.
+6. Xử lý hết các hộp thoại chờ rồi bỏ chọn **Tự động bắt lượt tải** để thu hồi quyền. Chế độ gửi liên kết thủ công vẫn hoạt động.
+
+Tiện ích chỉ xem lượt tải mới, không quét lịch sử. Bỏ qua cửa sổ riêng tư, URL chứa tên đăng nhập hoặc mật khẩu, blob, data, lượt tải của tiện ích khác và lượt bị cảnh báo nguy hiểm. Tệp nhỏ có thể hoàn tất trước khi tạm dừng. Máy chủ cần cookie, POST, liên kết một lần hoặc phiên đăng nhập có thể từ chối khi ứng dụng tải lại. Dùng trình duyệt với các nguồn này.
+
+Trình duyệt đã bắt đầu yêu cầu mạng trước lúc tạm dừng. Dữ liệu đã tải trong trình duyệt không được chuyển sang VietFetch. Không tự tiếp tục cùng lượt trong trình duyệt khi đang xác nhận. Nếu mất kết nối đúng lúc ứng dụng đã nhận tệp, hãy kiểm tra cả hai danh sách để tránh tải trùng.
 
 ### Gửi nhiều liên kết
 
@@ -87,7 +98,7 @@ Trên Windows dùng `--host` như khi đăng ký; thực hiện trước khi xó
 
 ## 6. Giới hạn bảo mật
 
-Native host xử lý ping, offer và offer_many theo schema, tối đa frame 16 KiB và URL 8 KiB. Kênh app cục bộ có token theo phiên (mode 0600 trên POSIX, socket trong thư mục riêng); Windows sử dụng quyền mặc định của thư mục người dùng/named pipe, chưa audit ACL. Không gửi URL qua command line, không lưu URL vào descriptor phiên. Mỗi request cần xác nhận desktop để tạo job. Quyền cùng tài khoản OS vẫn là trust boundary; chương trình cùng tài khoản có thể đọc file/session token hoặc gây từ chối dịch vụ. IPC Unix có deadline đọc toàn khung từ v0.7; Windows named pipe vẫn cần hardening timeout/ACL, giới hạn thời gian kết nối/ghi và kiểm định native trước phát hành. Không lưu credential trong vault và không hỗ trợ đăng nhập cookie/OAuth. Không cài chương trình bên thứ ba không tin cậy.
+Native host xử lý ping, offer, offer_many và capture theo schema, tối đa frame 16 KiB và URL 8 KiB. Kênh app cục bộ có token theo phiên (mode 0600 trên POSIX, socket trong thư mục riêng); Windows sử dụng quyền mặc định của thư mục người dùng/named pipe, chưa audit ACL. Không gửi URL qua command line, không lưu URL vào descriptor phiên. Mỗi request cần xác nhận desktop để tạo job. Quyền cùng tài khoản OS vẫn là trust boundary; chương trình cùng tài khoản có thể đọc file/session token hoặc gây từ chối dịch vụ. IPC Unix có deadline đọc toàn khung từ v0.7; Windows named pipe vẫn cần hardening timeout/ACL, giới hạn thời gian kết nối/ghi và kiểm định native trước phát hành. Không lưu credential trong vault và không hỗ trợ đăng nhập cookie/OAuth. Không cài chương trình bên thứ ba không tin cậy.
 
 ## Tài liệu tham chiếu
 

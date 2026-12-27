@@ -1,0 +1,118 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+function event() {
+  const listeners = new Set();
+  return {
+    addListener: fn => listeners.add(fn),
+    hasListener: fn => listeners.has(fn),
+    fire: (...args) => [...listeners].forEach(fn => fn(...args))
+  };
+}
+for (const kind of ['chromium','firefox']) {
+  const read = name => fs.readFileSync(path.join(__dirname,'..','browser',kind,name),'utf8');
+  const actions = [], timers = new Map(), items = new Map();
+  let port, fail = false, granted = false;
+  const downloads = {
+    onCreated:event(), onChanged:event(),
+    pause(id, cb) {
+      actions.push('pause');
+      items.get(id).paused = true;
+      cb();
+    },
+    resume(id,cb) { actions.push('resume'); cb(); },
+    cancel(id,cb) { actions.push('cancel'); cb(); },
+    search({id}, cb) { cb([items.get(id)]); }
+  };
+  const chrome = {
+    action:{setBadgeText(){},setTitle(){}},
+    permissions:{onAdded:event(),contains(_,cb){cb(granted);},remove(_,cb){granted=false;cb(true);}},
+    contextMenus:{onClicked:event()},
+    runtime:{id:'test',onInstalled:event(),onMessage:event(),connectNative() {
+      if (fail) throw new Error('unavailable');
+      port = {onMessage:event(),onDisconnect:event(),disconnect(){},postMessage(m){actions.push(m.action);port.payload=m;}};
+      return port;
+    }}
+  };
+  const context = {chrome,URL,TextEncoder,setTimeout(fn){timers.set(fn,fn);return fn;},clearTimeout(fn){timers.delete(fn);}};
+  vm.runInNewContext(read('background.js'),context);
+  let seq = 0;
+  function start(fields={}) {
+    const item = {id:++seq,url:'https://example.org/download?file=1',filename:'C:\\Folder\\test.zip',danger:'safe',
+                  state:'in_progress',paused:false,...fields};
+    items.set(item.id,item);
+    downloads.onCreated.fire(item);
+    return item;
+  }
+  start();
+  assert.deepEqual(actions,[]);
+  chrome.downloads=downloads;
+  granted=true;
+  chrome.permissions.onAdded.fire({permissions:['downloads']});
+  for (const fields of [{incognito:true},{paused:true},{danger:'uncommon'},{state:'complete'},
+    {url:'blob:https://example.org/id'},{url:'https://x:y@example.org/'},{byExtensionId:'other'}]) start(fields);
+  assert.deepEqual(actions,[]);
+  const first = start();
+  assert.deepEqual(actions,['pause','capture']);
+  assert.equal(port.payload.name,'test.zip');
+  assert.equal(Object.keys(port.payload).sort().join(','),'action,name,url,v');
+  downloads.onCreated.fire(first);
+  assert.equal(actions.length,2);
+  let busy;
+  chrome.runtime.onMessage.fire({action:'disableCapture'},{id:'test'},r => busy=r.busy);
+  assert.ok(busy);
+  port.onMessage.fire({ok:true,code:'accepted'});
+  port.onDisconnect.fire();
+  assert.deepEqual(actions.splice(0),['pause','capture','cancel']);
+  for (const code of ['declined','disabled','busy','unavailable','queued','invalid_request']) {
+    start();
+    port.onMessage.fire({ok:false,code});
+    assert.deepEqual(actions.splice(0),['pause','capture','resume']);
+  }
+  start();
+  port.onDisconnect.fire();
+  assert.deepEqual(actions.splice(0),['pause','capture','resume']);
+  start();
+  [...timers.values()][0]();
+  assert.deepEqual(actions.splice(0),['pause','capture','resume']);
+  const manual=start();
+  downloads.onChanged.fire({id:manual.id,paused:{current:false}});
+  port.onMessage.fire({ok:true,code:'accepted'});
+  assert.deepEqual(actions.splice(0),['pause','capture']);
+  fail=true;
+  start();
+  assert.deepEqual(actions.splice(0),['pause','resume']);
+  assert.equal(timers.size,0);
+  chrome.runtime.onMessage.fire({action:'disableCapture'},{id:'test'},()=>{});
+  start();
+  assert.deepEqual(actions,[]);
+  console.log(kind,'automatic handoff OK');
+}
+
+for (const kind of ['chromium','firefox']) {
+  const nodes = {};
+  const document = {getElementById(id) {
+    return nodes[id] ??= {addEventListener(key, fn){this[key]=fn;}};
+  }};
+  const chrome = {
+    tabs:{query(q, cb){cb([]);}},
+    runtime:{sendMessage(msg,cb){cb({removed:true});}},
+    permissions:{contains(q,cb){cb(false);},request(q,cb){cb(true);}}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','browser',kind,'popup.js'),'utf8'),{document,chrome});
+  const box = nodes.capture;
+  assert.equal(box.checked,false);
+  box.checked = true;
+  box.change();
+  assert.equal(box.checked,true);
+  box.checked = false;
+  box.change();
+  assert.equal(box.checked,false);
+  chrome.permissions.request = (q,cb) => cb(false);
+  box.checked = true;
+  box.change();
+  assert.equal(box.checked,false);
+  console.log(kind,'capture switch OK');
+}

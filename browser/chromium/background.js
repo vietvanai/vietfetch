@@ -1,4 +1,4 @@
-/* No site access, download interception, storage, cookies or background network. */
+/* Local desktop handoff, with optional download capture. */
 const HOST = 'com.vietfetch.handoff';
 const MENU = 'vietfetch-offer';
 const api = chrome.action || chrome.browserAction;
@@ -19,4 +19,104 @@ chrome.contextMenus.onClicked.addListener(info => {
     api.setBadgeBackgroundColor({color: ok ? '#087B72' : '#A13232'});
     api.setTitle({title: ok ? 'VietFetch: Kiểm tra liên kết trong ứng dụng' : 'VietFetch: Mở ứng dụng, bật tiếp nhận và kiểm tra cài đặt kết nối'});
   });
+});
+
+// Optional downloads permission is the user's capture switch. No history scan.
+const pending = new Map();
+function eligible(item) {
+  if (!item || item.state !== 'in_progress' || item.incognito || item.byExtensionId ||
+      (item.danger && item.danger !== 'safe')) return false;
+  try {
+    const url = new URL(item.url);
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&
+      new TextEncoder().encode(url.href).length <= 8192;
+  } catch (_) { return false; }
+}
+
+function badge(text, title) {
+  api.setBadgeText({text});
+  api.setTitle({title: 'VietFetch · ' + title});
+}
+
+function inspect(id, callback) {
+  try {
+    chrome.downloads.search({id}, rows => callback(chrome.runtime.lastError ? null : rows?.[0]));
+  } catch (_) { callback(null); }
+}
+
+function capture(item) {
+  chrome.permissions.contains({permissions:['downloads']}, enabled => {
+    if (enabled && !chrome.runtime.lastError) beginCapture(item);
+  });
+}
+
+function beginCapture(item) {
+  if (!eligible(item) || item.paused || pending.has(item.id) || pending.size >= 8) return;
+  const id = item.id;
+  let port, timer;
+  function finish(accepted, manual = false) {
+    if (!pending.delete(id)) return;
+    clearTimeout(timer);
+    if (port) port.disconnect();
+    if (manual) return;
+    const warn = () => badge('!', 'Kiểm tra lượt tải trong trình duyệt');
+    inspect(id, latest => {
+      if (!latest) return warn();
+      if (latest.state !== 'in_progress' || !latest.paused) return;
+      try {
+        const method = accepted ? 'cancel' : 'resume';
+        chrome.downloads[method](id, () => {
+          if (chrome.runtime.lastError) return warn();
+          badge(accepted ? 'OK' : '', accepted ? 'Đã chuyển sang VietFetch' : 'Đang tải bằng trình duyệt');
+        });
+      } catch (_) { warn(); }
+    });
+  }
+  pending.set(id, finish);
+  try {
+    chrome.downloads.pause(id, () => {
+      if (chrome.runtime.lastError) return finish(false, true);
+      if (!pending.has(id)) return;
+      inspect(id, current => {
+        if (!pending.has(id)) return;
+        if (!eligible(current) || !current.paused || current.url !== item.url) return finish(false);
+        const name = (current.filename || '').split(/[\\/]/).pop().slice(0,160);
+        try {
+          port = chrome.runtime.connectNative(HOST);
+          port.onMessage.addListener(reply => finish(reply?.ok === true && reply.code === 'accepted'));
+          port.onDisconnect.addListener(() => {
+            void chrome.runtime.lastError;
+            finish(false);
+          });
+          timer = setTimeout(() => finish(false), 105000);
+          port.postMessage({v:1, action:'capture', url:current.url, name});
+          badge('…', 'Chờ xác nhận trong VietFetch');
+        } catch (_) { finish(false); }
+      });
+    });
+  } catch (_) { finish(false, true); }
+}
+
+function changed(delta) {
+  if (delta.paused?.current === false || (delta.state && delta.state.current !== 'in_progress')) {
+    pending.get(delta.id)?.(false, true);
+  } else if (delta.danger && delta.danger.current !== 'safe') {
+    pending.get(delta.id)?.(false);
+  }
+}
+
+function registerCapture() {
+  if (!chrome.downloads?.onCreated) return;
+  if (!chrome.downloads.onCreated.hasListener(capture)) chrome.downloads.onCreated.addListener(capture);
+  if (!chrome.downloads.onChanged.hasListener(changed)) chrome.downloads.onChanged.addListener(changed);
+}
+registerCapture();
+chrome.permissions.onAdded.addListener(registerCapture);
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender.id !== chrome.runtime.id || message?.action !== 'disableCapture') return;
+  if (pending.size) { respond({busy:true}); return; }
+  chrome.permissions.remove({permissions:['downloads']}, removed => {
+    respond({removed: !chrome.runtime.lastError && removed});
+  });
+  return true;
 });

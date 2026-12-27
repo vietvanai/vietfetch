@@ -88,3 +88,35 @@ chrome.tabs.query({active: true, currentWindow: true}, tabs => {
     });
   }
 });
+
+// Request the optional browser permission only from a direct user gesture.
+const toggle = document.getElementById('capture');
+if (toggle && chrome.permissions) {
+  const permission = {permissions:['downloads']};
+  const note = document.getElementById('capture-state');
+  function display(enabled) {
+    toggle.disabled = false;
+    toggle.checked = enabled;
+    note.textContent = enabled
+      ? 'Đang bật · Xác nhận trong VietFetch hoặc chọn Dùng trình duyệt.'
+      : 'Đang tắt · Chỉ bật khi đã kết nối VietFetch. Liên kết HTTP(S) sẽ được gửi tới ứng dụng.';
+  }
+  chrome.permissions.contains(permission, enabled => display(Boolean(enabled)));
+  toggle.addEventListener('change', () => {
+    toggle.disabled = true;
+    if (toggle.checked) {
+      chrome.permissions.request(permission, granted => {
+        const failed = chrome.runtime.lastError;
+        display(!failed && Boolean(granted));
+        if (failed || !granted) note.textContent = 'Chưa được cấp quyền quản lý tải xuống.';
+      });
+    } else {
+      chrome.runtime.sendMessage({action:'disableCapture'}, reply => {
+        const failed = chrome.runtime.lastError;
+        display(!reply?.removed);
+        if (reply?.busy) note.textContent = 'Hãy xử lý các lượt đang chờ trong VietFetch trước khi tắt.';
+        else if (failed || !reply?.removed) note.textContent = 'Chưa thể tắt. Hãy kiểm tra quyền tiện ích.';
+      });
+    }
+  });
+}

@@ -54,11 +54,11 @@ python3 -m vietfetch --data-dir ./test-library --lang en --theme dark
 
 ## Browser Integration (v0.6)
 
-Chỉ tiếp nhận link do người dùng chủ động gửi và xác nhận. Xem hướng dẫn đầy đủ cho Chrome, Edge, Brave, Firefox và cách gỡ đăng ký tại [docs/BROWSER_SETUP.md](docs/BROWSER_SETUP.md).
+Hỗ trợ gửi thủ công và tự động bắt lượt tải khi người dùng cấp quyền. VietFetch luôn chờ xác nhận. Xem hướng dẫn đầy đủ cho Chrome, Edge, Brave, Firefox và cách gỡ đăng ký tại [docs/BROWSER_SETUP.md](docs/BROWSER_SETUP.md).
 
 - Chạy VietFetch với thư mục dữ liệu mặc định khi thử native host. Mở **Trình duyệt → Bật tiếp nhận**. Mặc định tắt, có tùy chọn bật khi mở ứng dụng; đóng ứng dụng sẽ hủy session và các link chưa xác nhận. Không tự mở ứng dụng từ tiện ích.
-- Tiện ích Chromium (Manifest V3) trong `browser/chromium/`, Firefox (Manifest V2 preview) trong `browser/firefox/`. Tiện ích dùng `nativeMessaging`, `contextMenus`, `activeTab` và thêm `scripting` trên Chromium để tìm liên kết khi mở tiện ích. Không yêu cầu quyền cookies, downloads hay đọc mọi trang thường trực. Không truyền header đăng nhập. Chỉ dùng link HTTP(S) trực tiếp mà bạn có quyền tải. Link yêu cầu cookie/OAuth không được hỗ trợ.
-- Native host sử dụng stdio có frame JSON; app sử dụng Unix domain socket hoặc Windows named pipe. Không mở HTTP server. Mỗi phiên có token ngẫu nhiên, hàng chờ tối đa 8 yêu cầu, không đưa URL vào DB cho đến khi xác nhận (engine chỉ lưu origin/hash, không lưu URL đầy đủ). Chọn nơi lưu và xác nhận trong app trước khi có HTTP request. Đây là biện pháp kiểm soát ở biên tài khoản OS, không phải sandbox chống chương trình độc hại đang chạy dưới chính tài khoản của bạn.
+- Tiện ích Chromium (Manifest V3) trong `browser/chromium/`, Firefox (Manifest V2 preview) trong `browser/firefox/`. Tiện ích dùng `nativeMessaging`, `contextMenus`, `activeTab` và thêm `scripting` trên Chromium để tìm liên kết khi mở tiện ích. Quyền tùy chọn `downloads` dùng cho chế độ tự động bắt lượt tải. Không yêu cầu quyền cookies hay quyền đọc mọi trang thường trực. Không truyền header đăng nhập. Chỉ dùng link HTTP(S) trực tiếp mà bạn có quyền tải. Link yêu cầu cookie/OAuth không được hỗ trợ.
+- Native host sử dụng stdio có frame JSON; app sử dụng Unix domain socket hoặc Windows named pipe. Không mở HTTP server. Mỗi phiên có token ngẫu nhiên, hàng chờ tối đa 8 yêu cầu, không đưa URL vào DB cho đến khi xác nhận (engine chỉ lưu origin/hash, không lưu URL đầy đủ). Chọn nơi lưu và xác nhận trước khi VietFetch gửi yêu cầu tải. Trình duyệt có thể đã nhận một phần dữ liệu. Đây là biện pháp kiểm soát ở biên tài khoản OS, không phải sandbox chống chương trình độc hại đang chạy dưới chính tài khoản của bạn.
 - **Nghiệm thu hiện tại:** 87/87 bài kiểm thử chạy tách nhóm trên Linux (gồm native host subprocess thực, IPC, UI và HTTP fixture). Kiểm thử end-to-end bằng Chromium chưa vượt qua bước mở trình duyệt trong môi trường ảo; chưa xác nhận Chrome/Edge/Brave/Firefox thực tế, Windows named pipe/Registry hay macOS native. Chưa phát hành extension store hoặc binary ký số.
 
 ## Smart Library (v0.7)
@@ -137,7 +137,7 @@ python -m vietfetch --smoke-test ./new-smoke-report.json
 - Bản tham chiếu Python/Tkinter được chọn vì môi trường triển khai chưa có Rust/Cargo. Mục tiêu sản phẩm cuối vẫn là Tauri 2 + Rust + React như đặc tả v0.1, cần port engine và tái chạy bộ kiểm thử tương đương.
 - **Ứng dụng → Kiểm tra bản cập nhật** kiểm tra các bản phát hành của VietFetch trên GitHub. Có thể bật kiểm tra khi mở ứng dụng. Khi có phiên bản mới, VietFetch hỏi trước khi mở trang phát hành.
 - Trên Windows/macOS, chọn một lượt tải rồi mở **Ứng dụng → URL đã lưu bảo mật** để lưu URL hiện tại trong Credential Manager hoặc Keychain. Có thể dùng URL đã lưu để tải tiếp sau khi mở lại ứng dụng, hoặc xóa URL khỏi kho. VietFetch chỉ đọc URL đã lưu khi bạn chọn tải tiếp bằng URL đó.
-- Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích v0.6 chuyển URL chủ động; chưa chặn trình tải mặc định của trình duyệt. Có thể hẹn giờ một lần, hằng ngày hoặc hằng tuần cho các dòng đã chọn; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, cooldown qua restart còn pending.
+- Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích có chế độ bắt lượt tải HTTP(S) mới khi được cấp quyền. Có thể hẹn giờ một lần, hằng ngày hoặc hằng tuần cho các dòng đã chọn; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, cooldown qua restart còn pending.
 - URL đầy đủ không ghi vào SQLite; origin rút gọn, hash của URL hiệu lực và ETag được lưu để đối chiếu. Không dùng đây như kho thông tin bí mật, vì metadata, tên file và đường dẫn vẫn lưu cục bộ. Nếu chưa lưu nguồn bảo mật, bạn cần nhập URL lại sau khi khởi động.
 - Dữ liệu phân đoạn lưu gần file đích trong thư mục ẩn `.flowdown-ID`; ghép file cần gần gấp đôi dung lượng. Tạo file đích bằng hard link no-clobber trên cùng filesystem; filesystem không hỗ trợ hard link (một số FAT/exFAT/network volume) bị từ chối thay vì ghi đè. Không phải giải pháp phát hành cuối.
 - Không có SHA-256 từ nguồn tin cậy thì digest tự tính không chứng minh tính xác thực nguồn. Trường hợp response không khai báo độ dài, thành công dựa trên kết thúc HTTP hợp lệ, không phải xác minh độ dài độc lập.
@@ -207,3 +207,9 @@ Khi mở lại, VietFetch kiểm tra nguồn đã lưu và phục hồi các lư
 ### Gửi nhiều liên kết từ trình duyệt
 
 Mở tiện ích trên trang có tệp, giữ Ctrl/⌘ hoặc Shift để chọn nhiều liên kết và bấm **Kiểm tra … liên kết trong VietFetch**. Kiểm tra nguồn, nơi lưu và tên tệp trước khi xác nhận. Tối đa 100 liên kết mỗi yêu cầu, tổng dung lượng thông điệp tối đa 15.872 byte. Nếu vượt giới hạn, hãy chia nhỏ danh sách. Cập nhật cả tiện ích và chương trình kết nối trước khi sử dụng tính năng này.
+
+### Tự động bắt lượt tải
+
+Bật **Trình duyệt → Bật tiếp nhận** trong VietFetch. Mở tiện ích và chọn **Tự động bắt lượt tải** để cấp quyền quản lý tải xuống. Chọn **Tải ngay**, **Tải sau** hoặc **Dùng trình duyệt** trong vòng 90 giây. Tiện ích chỉ yêu cầu hủy lượt tải gốc khi VietFetch xác nhận đã thêm thành công. Nếu từ chối hoặc mất kết nối, tiện ích yêu cầu trình duyệt tiếp tục.
+
+Xem [hướng dẫn và giới hạn](docs/BROWSER_SETUP.md). Tiện ích và chương trình kết nối phải cùng hỗ trợ giao thức mới.
