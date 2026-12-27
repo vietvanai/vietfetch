@@ -3,23 +3,23 @@ const input = document.getElementById('url');
 const status = document.getElementById('status');
 const buttons = [document.getElementById('send'), document.getElementById('check')];
 const messages = {
-  ready: 'Connected. You can send a link.',
-  queued: 'Link received. Choose a destination and confirm in VietFetch.',
-  busy: 'Review pending links in VietFetch, then try again.',
-  unavailable: 'Open VietFetch and enable Browser handoff.',
-  disabled: 'Enable Browser handoff in VietFetch.',
-  invalid_request: 'Use a direct HTTP(S) URL without embedded credentials.',
-  unauthorized: 'Re-enable the connection in VietFetch.'
+  ready: 'Đã kết nối. Bạn có thể gửi liên kết.',
+  queued: 'Đã nhận liên kết. Chọn nơi lưu rồi xác nhận trong VietFetch.',
+  busy: 'Xử lý các liên kết đang chờ trong VietFetch rồi thử lại.',
+  unavailable: 'Mở VietFetch, chọn Trình duyệt rồi bật tiếp nhận.',
+  disabled: 'Bật tiếp nhận trong mục Trình duyệt của VietFetch.',
+  invalid_request: 'Nhập URL HTTP hoặc HTTPS trực tiếp, không kèm thông tin đăng nhập.',
+  unauthorized: 'Bật lại kết nối trong VietFetch.'
 };
 function send(action, url) {
   buttons.forEach(b => b.disabled = true);
-  status.textContent = 'Connecting…';
+  status.textContent = 'Đang kết nối…';
   const message = action === 'offer' ? {v: 1, action, url} : {v: 1, action};
   chrome.runtime.sendNativeMessage(HOST, message, reply => {
     // Do not echo browser errors, paths or potentially secret-bearing URLs.
     const error = chrome.runtime.lastError;
     buttons.forEach(b => b.disabled = false);
-    status.textContent = error ? 'Native host unavailable. Check the registration guide.' : (messages[reply && reply.code] || messages.unavailable);
+    status.textContent = error ? 'Không tìm thấy chương trình kết nối. Kiểm tra hướng dẫn đăng ký.' : (messages[reply && reply.code] || messages.unavailable);
     if (!error && reply && reply.code === 'queued') input.value = '';
     (chrome.action || chrome.browserAction).setBadgeText({text: ''});
   });

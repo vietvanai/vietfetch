@@ -14,6 +14,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from . import __version__
+from .messages import diagnostic
 from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
@@ -25,19 +26,19 @@ PALETTES={
  'light':dict(bg='#F7F9FA',side='#EDF3F3',panel='#FFFFFF',text='#17292C',muted='#52676A',line='#DCE5E6',primary='#087B72',on='#FFFFFF',selected='#D1EFEB',danger='#A13232'),
  'dark':dict(bg='#111A1C',side='#172326',panel='#1B292C',text='#E6EFEF',muted='#A8BCBD',line='#334548',primary='#66D5C4',on='#102523',selected='#284A49',danger='#FFB6B6')}
 WORDS={
- 'vi':{'library':'THƯ VIỆN','all':'Tất cả','active':'Đang hoạt động','queued':'Đang chờ','paused':'Tạm dừng','completed':'Hoàn tất','attention':'Cần xử lý','downloads':'Lượt tải','new':'Thêm URL','batch':'Tải hàng loạt','search':'Tìm tên file','file':'Tên file','status':'Trạng thái','progress':'Tiến độ','size':'Dung lượng','speed':'Tốc độ','eta':'Còn lại','details':'CHI TIẾT','none':'Chọn một lượt tải để xem chi tiết.','pause':'Tạm dừng','resume':'Tiếp tục / Thử lại','refresh':'Nhập lại URL','folder':'Mở thư mục','remove':'Xóa bản ghi','theme':'Đổi giao diện','language':'English','ready':'Sẵn sàng tải file thật qua HTTP(S).','destination':'Nơi lưu','checksum':'SHA-256 kỳ vọng (tùy chọn)','connections':'Số kết nối (1–16)','limit':'Giới hạn KiB/s (0 = không giới hạn)','start':'Thêm và tải','queue':'Chỉ thêm','cancel':'Hủy','browse':'Chọn…','url':'URL nguồn','preview':'Xem trước','confirm':'Xác nhận tải','batch_hint':'Mỗi dòng một URL; hỗ trợ mẫu file[01-10].zip (tối đa 100 URL).','verify':'Xác minh','probe':'Đang kiểm tra','downloading':'Đang tải','pausing':'Đang tạm dừng','verifying':'Đang xác minh','needs_link':'Cần nhập URL','error':'Lỗi','mode':'Chế độ tải','source':'Nguồn','reason':'Thông tin','hash':'SHA-256 đã tính','no_hash':'Chưa có','empty':'Chưa có lượt tải. Nhấn Thêm URL để bắt đầu.','close':'Đóng','note':'Bản thử nghiệm 0.8 · local-first','remove_note':'Xóa bản ghi và dữ liệu tải dở của VietFetch? File đã hoàn tất sẽ không bị xóa.','link_note':'Nhập URL nguồn của cùng một tài nguyên. URL thay đổi cần SHA-256 kỳ vọng đã khai báo nếu tiếp tục tải phân đoạn.','single_note':'Máy chủ không có range đáng tin cậy: tiếp tục sẽ tải lại từ đầu.','done':'Hoàn tất','unknown':'Không rõ','unlimited':'Không giới hạn'},
+ 'vi':{'library':'THƯ VIỆN','all':'Tất cả','active':'Đang hoạt động','queued':'Đang chờ','paused':'Tạm dừng','completed':'Hoàn tất','attention':'Cần xử lý','downloads':'Lượt tải','new':'Thêm URL','batch':'Tải hàng loạt','search':'Tìm tên tệp','file':'Tên tệp','status':'Trạng thái','progress':'Tiến độ','size':'Dung lượng','speed':'Tốc độ','eta':'Còn lại','details':'CHI TIẾT','none':'Chọn một lượt tải để xem chi tiết.','pause':'Tạm dừng','resume':'Tiếp tục / Thử lại','refresh':'Nhập lại URL','folder':'Mở thư mục','remove':'Xóa bản ghi','theme':'Đổi giao diện','language':'English','ready':'Sẵn sàng tải tệp thật qua HTTP(S).','destination':'Nơi lưu','checksum':'SHA-256 kỳ vọng (tùy chọn)','connections':'Số kết nối (1–16)','limit':'Giới hạn KiB/s (0 = không giới hạn)','start':'Thêm và tải','queue':'Chỉ thêm','cancel':'Hủy','browse':'Chọn…','url':'URL nguồn','preview':'Xem trước','confirm':'Xác nhận tải','batch_hint':'Mỗi dòng một URL; hỗ trợ mẫu file[01-10].zip (tối đa 100 URL).','verify':'Xác minh','probe':'Đang kiểm tra','downloading':'Đang tải','pausing':'Đang tạm dừng','verifying':'Đang xác minh','needs_link':'Cần nhập URL','error':'Lỗi','mode':'Chế độ tải','source':'Nguồn','reason':'Thông tin','hash':'SHA-256 đã tính','no_hash':'Chưa có','empty':'Chưa có lượt tải. Nhấn Thêm URL để bắt đầu.','close':'Đóng','note':'Bản thử nghiệm 0.8 · local-first','remove_note':'Xóa bản ghi và dữ liệu tải dở của VietFetch? Tệp đã hoàn tất sẽ không bị xóa.','link_note':'Nhập URL nguồn của cùng một tài nguyên. URL thay đổi cần SHA-256 kỳ vọng đã khai báo nếu tiếp tục tải phân đoạn.','single_note':'Máy chủ không có range đáng tin cậy: tiếp tục sẽ tải lại từ đầu.','done':'Hoàn tất','unknown':'Không rõ','unlimited':'Không giới hạn'},
  'en':{'library':'LIBRARY','all':'All downloads','active':'Active','queued':'Queued','paused':'Paused','completed':'Completed','attention':'Needs attention','downloads':'Downloads','new':'Add URL','batch':'Batch download','search':'Search file names','file':'File name','status':'Status','progress':'Progress','size':'Size','speed':'Speed','eta':'ETA','details':'DETAILS','none':'Select a download to inspect details.','pause':'Pause','resume':'Resume / Retry','refresh':'Re-enter URL','folder':'Show folder','remove':'Remove record','theme':'Toggle theme','language':'Tiếng Việt','ready':'Ready for real HTTP(S) downloads.','destination':'Destination','checksum':'Expected SHA-256 (optional)','connections':'Connections (1–16)','limit':'Limit KiB/s (0 = unlimited)','start':'Add and download','queue':'Add only','cancel':'Cancel','browse':'Browse…','url':'Source URL','preview':'Preview','confirm':'Confirm downloads','batch_hint':'One URL per line; file[01-10].zip supported (max 100 URLs).','verify':'Verification','probe':'Probing','downloading':'Downloading','pausing':'Pausing','verifying':'Verifying','needs_link':'Link required','error':'Error','mode':'Download mode','source':'Source','reason':'Information','hash':'Calculated SHA-256','no_hash':'Not available','empty':'No downloads yet. Select Add URL to get started.','close':'Close','note':'Preview 0.8 · local-first','remove_note':'Remove this record and VietFetch partial data? Completed files will not be deleted.','link_note':'Enter a URL for the same resource. A changed URL requires a previously supplied expected SHA-256 for segmented resume.','single_note':'No reliable range support: resume restarts from byte zero.','done':'Completed','unknown':'Unknown','unlimited':'Unlimited'}}
 
-WORDS['vi'].update({'scheduled':'Đã hẹn giờ','schedule':'Hẹn giờ','schedule_title':'Hẹn giờ tải xuống','schedule_start':'Bắt đầu lúc','schedule_stop':'Dừng lúc (tùy chọn)','schedule_hint':'Lịch một lần, chỉ hoạt động khi VietFetch đang mở. Giữ múi giờ ở cuối thời gian, ví dụ +07:00. Khi đóng ứng dụng, cần xác nhận lại URL và lịch.','schedule_save':'Lưu lịch','schedule_cancel':'Hủy lịch','schedule_manual':'Tiếp tục ngay sẽ hủy lịch đang đặt. Bạn có muốn tiếp tục?','schedule_link':'Nhập URL nguồn để xác nhận lại lịch.','schedule_tz':'Múi giờ hệ thống','schedule_window':'Khung giờ tải','schedule_verifying':'Nếu đang xác minh file lúc đến giờ dừng, quá trình xác minh sẽ hoàn tất.'})
+WORDS['vi'].update({'scheduled':'Đã hẹn giờ','schedule':'Hẹn giờ','schedule_title':'Hẹn giờ tải xuống','schedule_start':'Bắt đầu lúc','schedule_stop':'Dừng lúc (tùy chọn)','schedule_hint':'Lịch một lần, chỉ hoạt động khi VietFetch đang mở. Giữ múi giờ ở cuối thời gian, ví dụ +07:00. Khi đóng ứng dụng, cần xác nhận lại URL và lịch.','schedule_save':'Lưu lịch','schedule_cancel':'Hủy lịch','schedule_manual':'Tiếp tục ngay sẽ hủy lịch đang đặt. Bạn có muốn tiếp tục?','schedule_link':'Nhập URL nguồn để xác nhận lại lịch.','schedule_tz':'Múi giờ hệ thống','schedule_window':'Khung giờ tải','schedule_verifying':'Nếu đang xác minh tệp lúc đến giờ dừng, quá trình xác minh sẽ hoàn tất.'})
 WORDS['en'].update({'scheduled':'Scheduled','schedule':'Schedule','schedule_title':'Schedule download','schedule_start':'Start at','schedule_stop':'Stop at (optional)','schedule_hint':'One-time schedule, only while VietFetch is open. Keep the time-zone offset, e.g. +07:00. After closing, re-confirm the URL and schedule.','schedule_save':'Save schedule','schedule_cancel':'Cancel schedule','schedule_manual':'Resume now cancels the schedule. Continue?','schedule_link':'Enter the source URL to re-confirm the schedule.','schedule_tz':'System time zone','schedule_window':'Download window','schedule_verifying':'If final verification is already running at the stop time, it is allowed to finish.'})
 
-WORDS['vi'].update({'settings':'Cài đặt tải','global_limit':'Tổng giới hạn (KiB/s)','retry_count':'Số lần tự thử lại (0–5)','settings_hint':'0 KiB/s = không giới hạn. Giới hạn áp dụng cho tổng dữ liệu ghi của mọi lượt tải. Retry chỉ áp dụng lỗi mạng / máy chủ tạm thời.','save':'Lưu','retry_wait':'Chờ thử lại','retry_next':'Thử lại dự kiến','queue_edit':'Nhóm / Ưu tiên','queue_name':'Tên nhóm (tùy chọn)','priority':'Độ ưu tiên','low':'Thấp','normal':'Bình thường','high':'Cao','all_groups':'Tất cả nhóm','ungrouped':'Chưa phân nhóm','queue_hint':'Ưu tiên áp dụng khi chọn lượt tải kế tiếp; không ngắt lượt đang chạy.','global_caption':'Tổng giới hạn','retries':'Đã thử lại'})
+WORDS['vi'].update({'settings':'Cài đặt tải','global_limit':'Tổng giới hạn (KiB/s)','retry_count':'Số lần tự thử lại (0–5)','settings_hint':'0 KiB/s = không giới hạn. Giới hạn áp dụng cho tổng dữ liệu ghi của mọi lượt tải. Chỉ tự động thử lại khi gặp lỗi mạng / máy chủ tạm thời.','save':'Lưu','retry_wait':'Chờ thử lại','retry_next':'Thử lại dự kiến','queue_edit':'Nhóm / Ưu tiên','queue_name':'Tên nhóm (tùy chọn)','priority':'Độ ưu tiên','low':'Thấp','normal':'Bình thường','high':'Cao','all_groups':'Tất cả nhóm','ungrouped':'Chưa phân nhóm','queue_hint':'Ưu tiên áp dụng khi chọn lượt tải kế tiếp; không ngắt lượt đang chạy.','global_caption':'Tổng giới hạn','retries':'Đã thử lại'})
 WORDS['en'].update({'settings':'Download settings','global_limit':'Global limit (KiB/s)','retry_count':'Automatic retries (0–5)','settings_hint':'0 KiB/s = unlimited. Limit applies to aggregate payload writes. Retry only temporary network/server errors.','save':'Save','retry_wait':'Retry waiting','retry_next':'Next retry (estimated)','queue_edit':'Queue / Priority','queue_name':'Queue name (optional)','priority':'Priority','low':'Low','normal':'Normal','high':'High','all_groups':'All queues','ungrouped':'Ungrouped','queue_hint':'Priority selects the next waiting task; it never interrupts an active task.','global_caption':'Global limit','retries':'Retries'})
 
-WORDS['vi'].update({'browser':'Trình duyệt','browser_review':'Xác nhận URL từ trình duyệt','browser_hint':'Chỉ bật trong phiên hiện tại. Cài tiện ích và đăng ký native host theo README. URL được chuyển qua kết nối cục bộ; không thu thập cookie hoặc mật khẩu. Mọi lượt tải phải được xác nhận trong VietFetch.','browser_on':'Đang bật • Chờ URL được gửi chủ động','browser_off':'Đang tắt','browser_enable':'Bật tiếp nhận','browser_disable':'Tắt tiếp nhận','browser_failed':'Không thể mở kết nối cục bộ.','browser_confirm_hint':'URL từ trình duyệt. Hãy kiểm tra nguồn và chọn nơi lưu trước khi xác nhận.'})
+WORDS['vi'].update({'browser':'Trình duyệt','browser_review':'Xác nhận URL từ trình duyệt','browser_hint':'Chỉ bật trong phiên hiện tại. Cài tiện ích và đăng ký chương trình kết nối theo hướng dẫn trong README. URL được chuyển qua kết nối cục bộ; không thu thập cookie hoặc mật khẩu. Mọi lượt tải phải được xác nhận trong VietFetch.','browser_on':'Đang bật • Chờ URL được gửi chủ động','browser_off':'Đang tắt','browser_enable':'Bật tiếp nhận','browser_disable':'Tắt tiếp nhận','browser_failed':'Không thể mở kết nối cục bộ.','browser_confirm_hint':'URL từ trình duyệt. Hãy kiểm tra nguồn và chọn nơi lưu trước khi xác nhận.'})
 WORDS['en'].update({'browser':'Browser','browser_review':'Review browser link','browser_hint':'Enable for this session only. Install the extension and register its native host using the README. Links travel over local IPC; no cookies or passwords are collected. Confirm each download in VietFetch.','browser_on':'Enabled • Waiting for links you send','browser_off':'Disabled','browser_enable':'Enable handoff','browser_disable':'Disable handoff','browser_failed':'Could not open local connection.','browser_confirm_hint':'Link from browser. Check the source and choose a destination before confirming.'})
 
-WORDS['vi'].update({'category':'Loại file','all_types':'Mọi loại file','documents':'Tài liệu','images':'Hình ảnh','video':'Video','audio':'Âm thanh','archives':'File nén','applications':'Ứng dụng','other':'Khác','group_action':'Thao tác nhóm','group_pause':'Dừng cả nhóm','group_resume':'Tiếp tục nhóm','group_scope':'Áp dụng toàn bộ nhóm đã chọn, kể cả file đang bị ẩn bởi bộ lọc. Dừng nhóm sẽ hủy lịch một lần của các file bị dừng. Tiếp tục chỉ áp dụng file tạm dừng có URL hợp lệ trong phiên, không có lịch riêng; bỏ qua lỗi, file cần URL hoặc file tải đơn cần tải lại.','group_confirm':'Thực hiện thao tác trên nhóm này?','group_changed':'Đã gửi lệnh','group_skipped':'Bỏ qua','group_links':'Cần URL','group_review':'Cần xem lại','group_cancelled':'Lịch đã hủy','group_total':'Tổng số file'})
+WORDS['vi'].update({'category':'Loại tệp','all_types':'Mọi loại tệp','documents':'Tài liệu','images':'Hình ảnh','video':'Video','audio':'Âm thanh','archives':'Tệp nén','applications':'Ứng dụng','other':'Khác','group_action':'Thao tác nhóm','group_pause':'Dừng cả nhóm','group_resume':'Tiếp tục nhóm','group_scope':'Áp dụng toàn bộ nhóm đã chọn, kể cả tệp đang bị ẩn bởi bộ lọc. Dừng nhóm sẽ hủy lịch một lần của các tệp bị dừng. Tiếp tục chỉ áp dụng tệp tạm dừng có URL hợp lệ trong phiên, không có lịch riêng; bỏ qua lỗi, tệp cần URL hoặc tệp tải đơn cần tải lại.','group_confirm':'Thực hiện thao tác trên nhóm này?','group_changed':'Đã gửi lệnh','group_skipped':'Bỏ qua','group_links':'Cần URL','group_review':'Cần xem lại','group_cancelled':'Lịch đã hủy','group_total':'Tổng số tệp'})
 WORDS['en'].update({'category':'File type','all_types':'All file types','documents':'Documents','images':'Images','video':'Video','audio':'Audio','archives':'Archives','applications':'Applications','other':'Other','group_action':'Group actions','group_pause':'Pause group','group_resume':'Resume group','group_scope':'Applies to the entire selected group, including filtered-out files. Pausing cancels one-time schedules for affected files. Resume only starts paused files with a known session URL and no pending schedule; skips errors, missing URLs and single-mode partial restarts.','group_confirm':'Apply this action to the entire group?','group_changed':'Commands issued','group_skipped':'Skipped','group_links':'Need URL','group_review':'Need review','group_cancelled':'Schedules cancelled','group_total':'Total files'})
 
 WORDS['vi'].update({
@@ -92,9 +93,73 @@ def eta(seconds):
     if seconds is None or seconds<0: return '—'
     s=int(seconds); return f'{s//3600}:{s%3600//60:02}:{s%60:02}'
 
+WORDS['vi'].update(
+    all_action='Thao tác tất cả', all_pause='Dừng tất cả', all_resume='Tiếp tục tất cả',
+    all_confirm='Áp dụng cho toàn bộ thư viện, kể cả các lượt tải đang ẩn?',
+    all_scope='Áp dụng cho mọi nhóm, kể cả lượt tải đang ẩn. Dừng tất cả sẽ hủy lịch của các lượt bị dừng. Chỉ tiếp tục lượt đã tạm dừng còn URL và không cần tải lại từ đầu.',
+    manager='QUẢN LÝ TẢI XUỐNG', preview_version='BẢN THỬ NGHIỆM',
+    empty_filter='Không có lượt tải phù hợp. Hãy xóa bộ lọc hoặc đổi từ khóa.',
+    reset='Xóa bộ lọc', single='Một luồng', ranged='Chia đoạn',
+    paste='Dán URL', bad_clipboard='Không tìm thấy URL HTTP hoặc HTTPS hợp lệ trong bộ nhớ tạm.',
+    updated='Danh sách đã thay đổi. Vui lòng kiểm tra và xác nhận lại.',
+    added='Đã thêm {count}/{total} lượt tải.', files='tệp', closing='Đang đóng an toàn…',
+    single_note='Máy chủ không hỗ trợ tải theo đoạn ổn định. Tiếp tục sẽ tải lại từ đầu.',
+    start='Tải ngay', queue='Tải sau', resume='Tiếp tục', language='Ngôn ngữ · EN',
+    note='Bản thử nghiệm · Dữ liệu lưu trên máy',
+    copy_path='Sao chép đường dẫn', panel='Chi tiết', retry_action='Thử lại',
+)
+WORDS['en'].update(
+    all_action='Manage all', all_pause='Pause all', all_resume='Resume all',
+    all_confirm='Apply to the entire library, including hidden downloads?',
+    all_scope='All groups, including hidden downloads. Pausing cancels schedules for affected downloads. Resume skips missing URLs, scheduled items and transfers requiring a restart.',
+    manager='DOWNLOAD MANAGER', preview_version='PRE-ALPHA',
+    empty_filter='No matching downloads. Clear filters or change your search.',
+    reset='Clear filters', single='Single stream', ranged='Segmented',
+    paste='Paste URL', bad_clipboard='No valid HTTP or HTTPS URL on the clipboard.',
+    updated='Preview updated. Confirm again.', added='Added {count}/{total} downloads.',
+    files='files', closing='Closing safely…', copy_path='Copy path', panel='Details',
+    retry_action='Retry',
+)
+
+
+def sort_value(row, column, translate):
+    total, done = row['total'], row['downloaded']
+    speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
+    if column == 'file':
+        return row['name'].casefold()
+    if column == 'status':
+        return translate(row['state']).casefold()
+    if column == 'progress':
+        return 1 if row['state'] == 'completed' else done / total if total else None
+    if column == 'size':
+        return total
+    if column == 'speed':
+        return speed or None
+    if column == 'eta' and speed and total is not None:
+        return max(0, total - done) / speed
+    return None
+
+
+def sorted_downloads(rows, column, descending, translate):
+    if not column:
+        return rows
+    known, missing = [], []
+    for row in rows:
+        value = sort_value(row, column, translate)
+        if value is None:
+            missing.append(row)
+        else:
+            known.append((value, row))
+    known.sort(key=lambda pair: pair[0], reverse=descending)
+    return [row for _, row in known] + missing
+
+
 class App:
     def __init__(self,root,engine,lang='vi',theme='light'):
         self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
+        self.sort_column = None
+        self.descending = False
+        self.show_details = True
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title('VietFetch 0.8'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
         self.poll_after = self.update_after = None
         self.update_queue = SimpleQueue()
@@ -156,7 +221,7 @@ class App:
             app_menu.add_command(label=self.t('tray_quit'), command=self.close)
             menu.add_cascade(label=self.t('app_menu'), menu=app_menu)
             self.root.configure(menu=menu)
-        ttk.Label(side,text='DOWNLOAD MANAGER',style='Side.TLabel',font=('TkDefaultFont',8)).pack(anchor='w',pady=(0,18))
+        ttk.Label(side,text=self.t('manager'),style='Side.TLabel',font=('TkDefaultFont',8)).pack(anchor='w',pady=(0,18))
         ttk.Label(side,text=self.t('library'),style='Side.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,10))
         self.nav={}
         for key in ('all','active','queued','scheduled','paused','completed','attention'):
@@ -166,7 +231,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text='v0.8.0 · PRE-ALPHA', style='Side.TLabel',
+            side, text=f"v{__version__} · {self.t('preview_version')}", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -180,6 +245,12 @@ class App:
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
         table=ttk.Frame(body); table.pack(side='left',fill='both',expand=True)
         searchbar=ttk.Frame(table); searchbar.pack(fill='x',pady=(0,10)); ttk.Label(searchbar,text=self.t('search'),style='Muted.TLabel').pack(side='left',padx=(0,10)); entry=ttk.Entry(searchbar,textvariable=self.search); entry.pack(side='left',fill='x',expand=True); entry.bind('<KeyRelease>',lambda e:self.refresh())
+        ttk.Button(searchbar, text=self.t('reset'), command=self.clear_filters).pack(side='right', padx=(6, 0))
+        entry.bind('<Escape>', lambda event: self.clear_filters())
+        self.root.bind('<Control-f>', lambda event: entry.focus_set())
+        if sys.platform == 'darwin':
+            self.root.bind('<Command-f>', lambda event: entry.focus_set())
+        ttk.Button(top, text=self.t('panel'), command=self.toggle_details).pack(side='right', padx=6)
         groups=ttk.Frame(table); groups.pack(fill='x',pady=(0,8))
         ttk.Label(groups,text=self.t('queue_name').split(' (')[0],style='Muted.TLabel').pack(side='left',padx=(0,10))
         self.group_combo=ttk.Combobox(groups,state='readonly',width=20); self.group_combo.pack(side='left',fill='x',expand=True); self.group_combo.bind('<<ComboboxSelected>>',self.select_group)
@@ -190,8 +261,15 @@ class App:
         frame=ttk.Frame(table,style='Panel.TFrame'); self.table_frame=frame; frame.pack(fill='both',expand=True)
         cols=('file','status','progress','size','speed','eta'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='browse',height=7)
         for name,width,minw in zip(cols,[180,125,93,108,90,75],[105,96,83,100,75,70]):
-            self.tree.heading(name,text=self.t(name)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status') else 'e')
+            self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status') else 'e')
         scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
+        self.tree.bind('<Button-3>', self.context_menu)
+        if sys.platform == 'darwin':
+            self.tree.bind('<Button-2>', self.context_menu)
+            self.tree.bind('<Control-Button-1>', self.context_menu)
+        self.tree.bind('<Delete>', lambda event: self.buttons['remove'].invoke())
+        self.tree.bind('<space>', self.toggle_transfer)
+        self.tree.bind('<Double-Button-1>', self.double_click)
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
         self.empty=ttk.Label(table,text=self.t('empty'),style='Muted.TLabel',wraplength=450); self.empty.pack(anchor='w',pady=10)
@@ -209,7 +287,91 @@ class App:
         detail_body=ttk.Frame(detail,style='Panel.TFrame'); detail_body.pack(fill='both',expand=True)
         self.detail=tk.Text(detail_body,wrap='word',height=12,borderwidth=0,highlightthickness=0,bg=c['panel'],fg=c['text'],font=('TkDefaultFont',10),state='disabled'); ds=ttk.Scrollbar(detail_body,orient='vertical',command=self.detail.yview); self.detail.configure(yscrollcommand=ds.set); ds.pack(side='right',fill='y'); self.detail.pack(side='left',fill='both',expand=True)
         self.footer=ttk.Label(main,text=self.t('ready'),style='Muted.TLabel'); self.footer.pack(side='bottom',anchor='w',before=body); ttk.Separator(main).pack(side='bottom',fill='x',pady=(12,8),before=body)
+        self.table_container = table
+        if not self.show_details:
+            detail.pack_forget()
         self.refresh()
+
+    def toggle_details(self):
+        self.show_details = not self.show_details
+        if self.show_details:
+            self.detail_panel.pack(side='right', fill='y', padx=(12, 0), before=self.table_container)
+        else:
+            self.detail_panel.pack_forget()
+
+    def clear_filters(self):
+        self.search.set('')
+        self.filter = 'all'
+        self.queue_filter = self.category_filter = None
+        self.category_combo.current(0)
+        self.refresh()
+
+    def heading(self, column):
+        if self.sort_column != column:
+            return self.t(column)
+        return self.t(column) + (' ▼' if self.descending else ' ▲')
+
+    def sort_by(self, column):
+        if column != self.sort_column:
+            self.sort_column, self.descending = column, False
+        elif not self.descending:
+            self.descending = True
+        else:
+            self.sort_column, self.descending = None, False
+        for key in self.tree['columns']:
+            self.tree.heading(key, text=self.heading(key))
+        self.refresh()
+
+    def toggle_transfer(self, event):
+        for key in ('resume', 'pause', 'refresh'):
+            if self.buttons[key].instate(['!disabled']):
+                self.buttons[key].invoke()
+                break
+        return 'break'
+
+    def double_click(self, event):
+        row = self.tree.identify_row(event.y)
+        if row and row == self.selected and self.tree.identify_region(event.x, event.y) == 'cell':
+            if self.current[row]['state'] == 'completed':
+                self.show_folder()
+            elif not self.show_details:
+                self.toggle_details()
+            return 'break'
+
+    def context_menu(self, event):
+        row = self.tree.identify_row(event.y)
+        if not row or row not in self.current:
+            return 'break'
+        self.tree.selection_set(row)
+        self.tree.focus(row)
+        self.on_select()
+        previous = getattr(self, 'row_menu', None)
+        if previous is not None and previous.winfo_exists():
+            previous.destroy()
+        menu = self.row_menu = tk.Menu(self.tree, tearoff=False)
+        def execute(key):
+            if row == self.selected and row in self.current:
+                self.buttons[key].invoke()
+        for key in ('resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
+            if key in ('schedule', 'folder', 'remove'):
+                menu.add_separator()
+            if key == 'folder':
+                path = self.current[row]['target']
+                menu.add_command(label=self.t('copy_path'), command=lambda: self.copy_path(path))
+            button = self.buttons[key]
+            menu.add_command(label=button.cget('text'), state=button.cget('state'),
+                             command=lambda k=key: execute(k))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            if sys.platform in ('win32', 'darwin'):
+                menu.grab_release()
+        return 'break'
+
+    def copy_path(self, path):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(path)
+
     def select_group(self,event=None):
         i=self.group_combo.current()
         self.queue_filter=self.group_values[i] if 0 <= i < len(self.group_values) else None
@@ -219,24 +381,25 @@ class App:
         self.category_filter=self.category_values[i] if 0 <= i < len(self.category_values) else None
         self.refresh()
     def group_action_dialog(self):
-        if self.closing or self.queue_filter is None:return
+        if self.closing:return
         group=self.queue_filter
-        w=self.dialog(self.t('group_action'),610,365); w.minsize(600,350)
+        scope = 'all_' if group is None else 'group_'
+        w=self.dialog(self.t(scope+'action'),650,410); w.minsize(600,350)
         f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
-        ttk.Label(f,text=group or self.t('ungrouped'),style='Heading.TLabel',wraplength=560).pack(anchor='w')
+        ttk.Label(f,text=self.t('all_groups') if group is None else group or self.t('ungrouped'),style='Heading.TLabel',wraplength=560).pack(anchor='w')
         count=sum(r['queue_name']==group for r in self.engine.list())
         ttk.Label(f,text=f"{self.t('group_total')}: {count}",style='Muted.TLabel').pack(anchor='w',pady=(6,12))
-        ttk.Label(f,text=self.t('group_scope'),wraplength=550).pack(anchor='w',fill='x')
+        ttk.Label(f,text=self.t(scope+'scope'),wraplength=550).pack(anchor='w',fill='x')
         result=ttk.Label(f,text='',wraplength=550); result.pack(anchor='w',pady=12)
         def submit(action):
-            if not messagebox.askyesno('VietFetch',self.t('group_confirm'),parent=w):return
+            if not messagebox.askyesno('VietFetch',self.t(scope+'confirm'),parent=w):return
             try:
-                r=self.engine.group_action(group,action); self.refresh()
+                r=self.engine.all_action(action) if group is None else self.engine.group_action(group,action); self.refresh()
                 result.config(text='  ·  '.join(f"{self.t(label)}: {r[key]}" for label,key in [('group_changed','changed'),('group_skipped','skipped'),('group_links','needs_link'),('group_review','needs_review'),('group_cancelled','schedules_cancelled')]))
-            except (DownloadError,OSError,ValueError) as e:result.config(text=str(e))
+            except (DownloadError,OSError,ValueError) as e:result.config(text=diagnostic(e, self.lang))
         buttons=ttk.Frame(f); buttons.pack(side='bottom',fill='x')
-        ttk.Button(buttons,text=self.t('group_pause'),command=lambda:submit('pause')).pack(side='left')
-        ttk.Button(buttons,text=self.t('group_resume'),style='Primary.TButton',command=lambda:submit('resume')).pack(side='left',padx=6)
+        ttk.Button(buttons,text=self.t(scope+'pause'),command=lambda:submit('pause')).pack(side='left')
+        ttk.Button(buttons,text=self.t(scope+'resume'),style='Primary.TButton',command=lambda:submit('resume')).pack(side='left',padx=6)
         ttk.Button(buttons,text=self.t('close'),command=w.destroy).pack(side='right')
 
     def state_matches(self,key,st):
@@ -269,9 +432,8 @@ class App:
         choices=[self.t('all_groups'),self.t('ungrouped')]+['# '+v for v in self.group_values[2:]]
         if tuple(self.group_combo.cget('values')) != tuple(choices): self.group_combo.configure(values=choices)
         if self.group_combo.current()!=self.group_values.index(self.queue_filter): self.group_combo.current(self.group_values.index(self.queue_filter))
-        self.group_action_button.configure(state='normal' if self.queue_filter is not None else 'disabled')
+        self.group_action_button.configure(text=self.t('all_action' if self.queue_filter is None else 'group_action'), state='normal' if rows else 'disabled')
         cap=self.engine.settings()['global_limit']
-        self.footer.config(text=f"{self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
         state_counts = Counter(row['state'] for row in rows)
         active = sum(count for state, count in state_counts.items() if self.state_matches('active', state))
         self.summary.config(text=f"{len(rows)} {self.t('all')}   ·   {active} {self.t('active')}   ·   {state_counts['completed']} {self.t('completed')}")
@@ -280,6 +442,10 @@ class App:
             button.configure(text=f'{self.t(key)}  {count}', style='Nav.Primary.TButton' if key == self.filter else 'Nav.TButton')
         search = self.search.get().casefold()
         visible = [row for row in rows if self.matches(row, search)]
+        visible = sorted_downloads(visible, self.sort_column, self.descending, self.status)
+        speed = sum(r.get('speed', 0) for r in rows if r['state'] == 'downloading')
+        self.footer.config(text=f"{len(visible)}/{len(rows)} {self.t('files')}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
+        self.empty.configure(text=self.t('empty_filter' if rows else 'empty'))
         order = tuple(row['id'] for row in visible)
         existing = self.tree.get_children()
         ids = set(order)
@@ -320,6 +486,9 @@ class App:
     def update_detail(self):
         r=self.current.get(self.selected); st=r['state'] if r else None
         enabled={'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
+        label = {'error':'retry_action', 'needs_link':'resume'}.get(st, 'resume')
+        self.buttons['resume'].configure(text=self.t(label))
+        if st == 'needs_link': enabled['resume'] = False
         for k,b in self.buttons.items(): b.configure(state='normal' if enabled[k] else 'disabled')
         if not r: self.detail_name.config(text=self.t('none')); self.set_detail(''); self.bar['value']=0; return
         self.detail_name.config(text=r['name']); total=r['total']; n=r['downloaded']; self.bar['value']=100 if st=='completed' else min(100,n*100/total) if total else 0
@@ -327,7 +496,7 @@ class App:
         window = (f"\n\n{self.t('schedule_window')}\n{format_time(r['scheduled_at'])}\n→ {format_time(r['stop_at']) or '—'}" if r['scheduled_at'] is not None else '')
         queue=f"\n\n{self.t('queue_name')}\n{r['queue_name'] or self.t('ungrouped')}\n{self.t('priority')}: {self.t({-1:'low',0:'normal',1:'high'}[r['priority']])}"
         retry=f"\n\n{self.t('retries')}: {r['retry_count']}" + (f"\n{self.t('retry_next')}\n{format_time(r['retry_at'])}" if r['retry_at'] is not None else '')
-        self.set_detail(f"{self.t('status')}\n{self.status(st)}\n\n{self.t('category')}: {self.t(category_for(r['name']))}{window}{queue}{retry}\n\n{self.t('progress')}\n{human(n)} / {human(total)}\n\n{self.t('destination')}\n{r['target']}\n\n{self.t('source')}\n{r['origin']}\n\n{self.t('mode')}\n{r['mode'] or '—'} · {r['connections']}\n\n{self.t('verify')}\n{verify}\n\n{self.t('reason')}\n{r['error'] or '—'}\n\n{self.t('hash')}\n{r['actual_hash'] or '—'}")
+        self.set_detail(f"{self.t('status')}\n{self.status(st)}\n\n{self.t('category')}: {self.t(category_for(r['name']))}{window}{queue}{retry}\n\n{self.t('progress')}\n{human(n)} / {human(total)}\n\n{self.t('destination')}\n{r['target']}\n\n{self.t('source')}\n{r['origin']}\n\n{self.t('mode')}\n{self.t(r['mode']) if r['mode'] else '—'} · {r['connections']}\n\n{self.t('verify')}\n{verify}\n\n{self.t('reason')}\n{diagnostic(r['error'], self.lang)}\n\n{self.t('hash')}\n{r['actual_hash'] or '—'}")
     def set_detail(self,text):
         previous=self.detail.get('1.0','end-1c')
         if previous==text:return
@@ -414,7 +583,7 @@ class App:
                 update()
                 self.refresh()
             except (DownloadError, ValueError, OSError) as exc:
-                status.configure(text=str(exc))
+                status.configure(text=diagnostic(exc, self.lang))
 
         def resume_saved():
             row = self.engine._get(download_id)
@@ -503,7 +672,7 @@ class App:
     def action(self,fn):
         if self.closing:return
         try: fn(); self.refresh()
-        except (DownloadError,OSError,ValueError) as e: messagebox.showerror('VietFetch',str(e),parent=self.root)
+        except (DownloadError,OSError,ValueError) as e: messagebox.showerror('VietFetch',diagnostic(e, self.lang),parent=self.root)
     def pause(self):
         if self.selected: self.action(lambda:self.engine.pause(self.selected))
     def resume(self):
@@ -564,7 +733,7 @@ class App:
         error=ttk.Label(f,text='',wraplength=475,foreground=self.c['danger']);error.pack(anchor='w',pady=6)
         def submit():
             try:self.engine.configure(int(cap.get())*1024,int(attempts.get()));w.destroy();self.refresh()
-            except (ValueError,DownloadError) as e:error.config(text=str(e))
+            except (ValueError,DownloadError) as e:error.config(text=diagnostic(e, self.lang))
         ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
     def queue_dialog(self):
         if self.closing or not self.selected:return
@@ -579,7 +748,7 @@ class App:
         error=ttk.Label(f,text='',wraplength=445,foreground=self.c['danger']);error.pack(anchor='w',pady=4)
         def submit():
             try:self.engine.set_queue(id,group.get(),priority.current()-1);w.destroy();self.refresh()
-            except (ValueError,DownloadError) as e:error.config(text=str(e))
+            except (ValueError,DownloadError) as e:error.config(text=diagnostic(e, self.lang))
         ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
     def schedule_dialog(self):
         if not self.selected or self.closing: return
@@ -606,15 +775,15 @@ class App:
                 start=parse_time(vals['schedule_start'].get()); stop_text=vals['schedule_stop'].get().strip(); end=parse_time(stop_text) if stop_text else None
                 self.engine.schedule(id,start,end,vals['url'].get() if needs_url else None)
                 w.destroy(); self.filter='scheduled'; self.refresh()
-            except (DownloadError,ValueError,OSError,OverflowError) as e: error.config(text=str(e))
+            except (DownloadError,ValueError,OSError,OverflowError) as e: error.config(text=diagnostic(e, self.lang))
         buttons=ttk.Frame(f); buttons.pack(side='bottom',fill='x',pady=(6,0))
         ttk.Button(buttons,text=self.t('schedule_save'),style='Primary.TButton',command=submit).pack(side='right')
         ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
         if r['scheduled_at'] is not None:
             def cancel_schedule():
                 try:
-                    self.engine.cancel_schedule(id); w.destroy(); self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); self.refresh()
-                except (DownloadError,OSError,ValueError) as e: error.config(text=str(e))
+                    self.engine.cancel_schedule(id); w.destroy(); self.clear_filters()
+                except (DownloadError,OSError,ValueError) as e: error.config(text=diagnostic(e, self.lang))
             ttk.Button(buttons,text=self.t('schedule_cancel'),command=cancel_schedule).pack(side='left')
 
     def remove(self):
@@ -636,7 +805,16 @@ class App:
         vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
         for i,k in enumerate(vals):
             ttk.Label(f,text=self.t(k)).grid(row=i*2,column=0,columnspan=2,sticky='w',pady=(7,3)); ent=ttk.Entry(f,textvariable=vals[k]); ent.grid(row=i*2+1,column=0,sticky='ew',padx=(0,8));
-            if k=='url': ent.focus_set()
+            if k=='url':
+                ent.focus_set()
+                if not initial_url:
+                    def paste():
+                        try:
+                            vals['url'].set(validate_url(w.clipboard_get().strip()))
+                            error.configure(text='')
+                        except (tk.TclError, DownloadError, ValueError):
+                            error.configure(text=self.t('bad_clipboard'))
+                    ttk.Button(f,text=self.t('paste'),command=paste).grid(row=1,column=1)
             if k=='destination':
                 def browse():
                     try: name=suggested_name(validate_url(vals['url'].get()))
@@ -649,10 +827,10 @@ class App:
         def submit(start):
             try:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
-                if not dest: raise DownloadError(self.t('destination')+' is required.')
+                if not dest: raise DownloadError('Destination is required.')
                 id=self.engine.add(url,dest,int(vals['connections'].get()),vals['checksum'].get(),int(vals['limit'].get())*1024,start=start)
-                self.selected=id; self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); w.destroy(); self.refresh()
-            except (DownloadError,ValueError,OSError) as e: error.config(text=str(e))
+                self.selected=id; w.destroy(); self.clear_filters(); self.tree.see(id)
+            except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
         buttons=ttk.Frame(f); buttons.grid(row=11,column=0,columnspan=2,sticky='e',pady=12)
         ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
     def batch_dialog(self):
@@ -671,15 +849,15 @@ class App:
             try:
                 snapshot=(urls.get('1.0','end-1c'),folder.get()); jobs=preview_batch(*snapshot,[r['target'] for r in self.engine.list()]); preview.delete(0,'end')
                 for _,p in jobs:preview.insert('end',p.name)
-                error.config(text=f'{len(jobs)} files · {folder.get()}'); confirm.configure(state='normal')
-            except (DownloadError,OSError,ValueError) as e: jobs=[]; preview.delete(0,'end'); error.config(text=str(e)); confirm.configure(state='disabled')
+                error.config(text=f"{len(jobs)} {self.t('files')} · {folder.get()}"); confirm.configure(state='normal')
+            except (DownloadError,OSError,ValueError) as e: jobs=[]; preview.delete(0,'end'); error.config(text=diagnostic(e, self.lang)); confirm.configure(state='disabled')
         def submit():
-            if snapshot!=(urls.get('1.0','end-1c'),folder.get()): show(); error.config(text='Preview updated. Confirm again.');return
+            if snapshot!=(urls.get('1.0','end-1c'),folder.get()): show(); error.config(text=self.t('updated'));return
             added=0
             try:
                 for url,p in jobs:self.engine.add(url,p);added+=1
-            except (DownloadError,OSError,ValueError) as e:messagebox.showerror('VietFetch',f'{added}/{len(jobs)} added. {e}',parent=w)
-            w.destroy(); self.filter='all'; self.queue_filter=None; self.category_filter=None; self.category_combo.current(0); self.refresh()
+            except (DownloadError,OSError,ValueError) as e:messagebox.showerror('VietFetch',self.t('added').format(count=added,total=len(jobs))+' '+diagnostic(e, self.lang),parent=w)
+            w.destroy(); self.clear_filters()
         buttons=ttk.Frame(f);buttons.pack(fill='x',pady=(5,0));ttk.Button(buttons,text=self.t('preview'),command=show).pack(side='left');confirm=ttk.Button(buttons,text=self.t('confirm'),style='Primary.TButton',state='disabled',command=submit);confirm.pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
     def close(self):
         if self.closing:return
@@ -688,7 +866,7 @@ class App:
         self._stop_bridge()
         for w in self.root.winfo_children():
             if isinstance(w,tk.Toplevel): w.destroy()
-        self.footer.config(text='Closing safely…')
+        self.footer.config(text=self.t('closing'))
         done=threading.Event()
         def shutdown():
             try:self.engine.close()
@@ -700,12 +878,12 @@ class App:
         check()
 
 def main():
-    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en')); parser.add_argument('--theme',choices=('light','dark')); parser.add_argument('--smoke-test',type=Path,help='Run isolated UI/asset check and create a new JSON report.'); args=parser.parse_args()
+    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en')); parser.add_argument('--theme',choices=('light','dark')); parser.add_argument('--smoke-test',type=Path,help='Kiểm tra giao diện trong môi trường riêng và tạo báo cáo JSON mới.'); args=parser.parse_args()
     if args.smoke_test is not None:
         from .smoke import run
         return run(args.smoke_test)
     root=tk.Tk()
     try:engine=Engine(args.data_dir)
-    except (DownloadError,OSError) as e:messagebox.showerror('VietFetch',str(e),parent=root);root.destroy();return 1
+    except (DownloadError,OSError) as e:messagebox.showerror('VietFetch',diagnostic(e, args.lang or 'vi'),parent=root);root.destroy();return 1
     lang, theme = engine.appearance()
     App(root,engine,args.lang or lang,args.theme or theme); root.mainloop();return 0

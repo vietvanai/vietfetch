@@ -457,9 +457,22 @@ class Engine:
         """
         if type(queue_name) is not str or action not in ('pause', 'resume'):
             raise DownloadError('Select an exact group and a valid action.')
+        return self._queue_action(queue_name, action)
+
+    def all_action(self, action):
+        if action not in ('pause', 'resume'):
+            raise DownloadError('Select an exact group and a valid action.')
+        return self._queue_action(None, action)
+
+    def _queue_action(self, queue_name, action):
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            rows = list(self.db.execute('SELECT * FROM downloads WHERE queue_name=? ORDER BY priority DESC, created, id', (queue_name,)))
+            query = 'SELECT * FROM downloads'
+            params = ()
+            if queue_name is not None:
+                query += ' WHERE queue_name=?'
+                params = (queue_name,)
+            rows = list(self.db.execute(query + ' ORDER BY priority DESC, created, id', params))
             result = dict(total=len(rows), changed=0, skipped=0, needs_link=0, needs_review=0, schedules_cancelled=0)
             for row in rows:
                 id, state = row['id'], row['state']

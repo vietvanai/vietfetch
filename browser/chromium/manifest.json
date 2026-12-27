@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "VietFetch Link Handoff",
+  "name": "VietFetch – Gửi liên kết",
   "version": "0.8.0",
-  "description": "Send a link you choose to VietFetch for review. No automatic download or cookie access.",
+  "description": "Gửi liên kết bạn chọn đến VietFetch để xác nhận. Không tự động tải hoặc đọc cookie.",
   "permissions": [
     "nativeMessaging",
     "contextMenus"

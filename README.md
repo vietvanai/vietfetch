@@ -147,3 +147,12 @@ python -m vietfetch --smoke-test ./new-smoke-report.json
 ## Native preview CI handover
 
 See [GitHub release setup](docs/GITHUB_RELEASE_SETUP.md) for the local Git bundle, private repository bootstrap, manually triggered native runner matrix, unsigned installer/portable ZIP/DMG recipes and the additional package QA gates. The application version remains 0.8.0; this is a release-engineering update, not a native beta release. No remote push or native run has yet been verified.
+
+## Giao diện đang phát triển cho 0.9.0
+
+- Nhấn Ctrl+F (⌘F trên macOS) để tìm tên tệp. Nhấn Esc trong ô tìm kiếm để xóa các bộ lọc.
+- Nhấp tiêu đề cột để sắp tăng, giảm rồi trở về thứ tự ban đầu. Giá trị chưa biết luôn ở cuối. Nút **Chi tiết** giúp mở rộng bảng trên màn hình nhỏ.
+- Nhấp phải một dòng để xem thao tác khả dụng. Khi bảng có tiêu điểm, phím cách tạm dừng hoặc tiếp tục, Delete yêu cầu xác nhận xóa. Nhấp đúp lượt đã tải xong để mở thư mục chứa tệp.
+- Trong **Thêm URL**, nút **Dán URL** chỉ đọc bộ nhớ tạm khi bạn nhấn. Chọn **Tải ngay** hoặc **Tải sau**.
+- Chọn **Tất cả nhóm → Thao tác tất cả** để dừng hoặc tiếp tục trên toàn thư viện, bao gồm lượt bị ẩn. Dừng sẽ hủy lịch của các lượt bị dừng. Tiếp tục bỏ qua các lượt cần URL mới, cần tải lại từ đầu hoặc cần xem xét lỗi.
+- Tiện ích Chromium và Firefox dùng tiếng Việt. Ứng dụng vẫn hỗ trợ chuyển sang tiếng Anh. Bản phát triển này chưa đổi số phiên bản phát hành.
