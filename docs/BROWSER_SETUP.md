@@ -105,3 +105,16 @@ Native host xử lý ping, offer, offer_many và capture theo schema, tối đa 
 - Chrome Native Messaging: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
 - Firefox Native messaging: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging
 - Microsoft Edge Native messaging: https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging
+
+## Kiểm thử tích hợp trên Linux
+
+Workflow **VietFetch browser capture** chạy bốn trình duyệt tách biệt. Mỗi môi trường dùng thư mục người dùng tạm, bản sao tiện ích đã cấp quyền tải xuống, chương trình kết nối thật và máy chủ HTTP trên địa chỉ loopback. Không dùng hồ sơ cá nhân. Mã kiểm thử tự đưa ra quyết định tại bước xác nhận của ứng dụng.
+
+- Khi nhận tệp, đối chiếu 4 MiB dữ liệu do VietFetch lưu, kiểm tra mã hủy của trình duyệt và kiểm tra không có bản tải trùng.
+- Khi từ chối, kiểm tra trình duyệt hoàn tất và đối chiếu nội dung bản lưu.
+- Khi hủy ở trình duyệt trong lúc đang chờ, kiểm tra yêu cầu hết hiệu lực và không tạo lượt tải mới.
+- Khi đọc nhật ký, cần phân biệt trạng thái tạm dừng có thể tiếp tục của Firefox với lượt đã hủy. Trên các trình duyệt Chromium, cờ tạm dừng có thể vẫn bật sau khi hủy.
+
+Cần kiểm tra riêng trên hồ sơ thử sạch trước khi phát hành. Bật và tắt quyền ngay trong cửa sổ tiện ích, kiểm tra hộp thoại đếm ngược 90 giây, thử tải không hỗ trợ Range, đóng ứng dụng giữa chừng và kiểm tra đăng ký native host trên từng hệ điều hành.
+
+[Kết quả chạy bốn trình duyệt](https://github.com/vietvanai/vietfetch/actions/runs/52136032941) trên Chrome for Testing 159.0.8154.112, Edge 159.0.4402.72, Brave 159.1.101.68 và Firefox 161.0.
