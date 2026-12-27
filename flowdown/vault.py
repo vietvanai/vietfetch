@@ -19,6 +19,9 @@ class SourceVault:
             elif sys.platform == 'darwin':
                 from keyring.backends.macOS import Keyring
                 self._backend = Keyring()
+            elif sys.platform.startswith('linux'):
+                from keyring.backends.SecretService import Keyring
+                self._backend = Keyring()
             else:
                 raise VaultUnavailable('The protected source vault is unavailable on this platform.')
         return self._backend

@@ -43,7 +43,7 @@ python3 -m vietfetch --data-dir ./test-library --lang en --theme dark
 3. Nhấn **Lưu lịch**. Mục **Đã hẹn giờ** hiển thị các lượt chưa đến giờ; cửa sổ chi tiết hiển thị khung giờ. Khi đến giờ, lượt tải đi qua các giới hạn hàng đợi hiện có. Nếu hết giờ khi còn chờ, không khởi chạy lượt đó.
 4. Khi đến mốc dừng trong lúc tải, engine tạm dừng hợp tác, giữ phần checkpoint đã xác minh. Mạng bị treo có thể làm thời điểm dừng trễ (timeout socket 15 giây, không phải hard deadline). Nếu đã bắt đầu xác minh cuối, cho phép xác minh hoàn tất. Với server không hỗ trợ range tin cậy, lần tải tiếp theo vẫn phải bắt đầu từ đầu.
 5. Có thể **Hủy lịch** trong hộp thoại (kể cả lịch cũ sau khởi động lại), hoặc **Tiếp tục / Thử lại** để bỏ lịch và tải ngay. VietFetch không tự đánh thức máy đang ngủ.
-6. VietFetch phải đang chạy. Sau khi đóng app, lịch chưa chạy được giữ trong SQLite nhưng chuyển sang **Cần nhập URL**; nhập URL và xác nhận khung giờ mới để kích hoạt. Không lưu URL có token vào DB. Không tự chạy các lịch bị lỡ. Lịch của lượt đang tải khi app được đóng có thể được xóa khi lượt chuyển sang tạm dừng; checkpoint được giữ.
+6. VietFetch phải đang chạy. Lịch đang chờ có thể khôi phục nếu bạn đã lưu URL trong kho hệ điều hành và bật khôi phục. Nếu không, nhập lại URL và xác nhận lịch mới.
 
 ## Smart Download (v0.5)
 
@@ -56,9 +56,9 @@ python3 -m vietfetch --data-dir ./test-library --lang en --theme dark
 
 Chỉ tiếp nhận link do người dùng chủ động gửi và xác nhận. Xem hướng dẫn đầy đủ cho Chrome, Edge, Brave, Firefox và cách gỡ đăng ký tại [docs/BROWSER_SETUP.md](docs/BROWSER_SETUP.md).
 
-- Chạy VietFetch với thư mục dữ liệu mặc định khi thử native host. Mở **Trình duyệt → Bật tiếp nhận**. Mặc định tắt mỗi phiên; đóng ứng dụng sẽ hủy session và các link chưa xác nhận. Không tự mở ứng dụng từ tiện ích.
+- Chạy VietFetch với thư mục dữ liệu mặc định khi thử native host. Mở **Trình duyệt → Bật tiếp nhận**. Mặc định tắt, có tùy chọn bật khi mở ứng dụng; đóng ứng dụng sẽ hủy session và các link chưa xác nhận. Không tự mở ứng dụng từ tiện ích.
 - Tiện ích Chromium (Manifest V3) trong `browser/chromium/`, Firefox (Manifest V2 preview) trong `browser/firefox/`. Tiện ích dùng `nativeMessaging`, `contextMenus`, `activeTab` và thêm `scripting` trên Chromium để tìm liên kết khi mở tiện ích. Không yêu cầu quyền cookies, downloads hay đọc mọi trang thường trực. Không truyền header đăng nhập. Chỉ dùng link HTTP(S) trực tiếp mà bạn có quyền tải. Link yêu cầu cookie/OAuth không được hỗ trợ.
-- Native host sử dụng stdio có frame JSON; app sử dụng Unix domain socket hoặc Windows named pipe. Không mở HTTP server. Mỗi phiên có token ngẫu nhiên, hàng chờ tối đa 8 link, không đưa URL vào DB cho đến khi xác nhận (engine chỉ lưu origin/hash, không lưu URL đầy đủ). Chọn nơi lưu và xác nhận trong app trước khi có HTTP request. Đây là biện pháp kiểm soát ở biên tài khoản OS, không phải sandbox chống chương trình độc hại đang chạy dưới chính tài khoản của bạn.
+- Native host sử dụng stdio có frame JSON; app sử dụng Unix domain socket hoặc Windows named pipe. Không mở HTTP server. Mỗi phiên có token ngẫu nhiên, hàng chờ tối đa 8 yêu cầu, không đưa URL vào DB cho đến khi xác nhận (engine chỉ lưu origin/hash, không lưu URL đầy đủ). Chọn nơi lưu và xác nhận trong app trước khi có HTTP request. Đây là biện pháp kiểm soát ở biên tài khoản OS, không phải sandbox chống chương trình độc hại đang chạy dưới chính tài khoản của bạn.
 - **Nghiệm thu hiện tại:** 87/87 bài kiểm thử chạy tách nhóm trên Linux (gồm native host subprocess thực, IPC, UI và HTTP fixture). Kiểm thử end-to-end bằng Chromium chưa vượt qua bước mở trình duyệt trong môi trường ảo; chưa xác nhận Chrome/Edge/Brave/Firefox thực tế, Windows named pipe/Registry hay macOS native. Chưa phát hành extension store hoặc binary ký số.
 
 ## Smart Library (v0.7)
@@ -138,7 +138,7 @@ python -m vietfetch --smoke-test ./new-smoke-report.json
 - **Ứng dụng → Kiểm tra bản cập nhật** kiểm tra các bản phát hành của VietFetch trên GitHub. Có thể bật kiểm tra khi mở ứng dụng. Khi có phiên bản mới, VietFetch hỏi trước khi mở trang phát hành.
 - Trên Windows/macOS, chọn một lượt tải rồi mở **Ứng dụng → URL đã lưu bảo mật** để lưu URL hiện tại trong Credential Manager hoặc Keychain. Có thể dùng URL đã lưu để tải tiếp sau khi mở lại ứng dụng, hoặc xóa URL khỏi kho. VietFetch chỉ đọc URL đã lưu khi bạn chọn tải tiếp bằng URL đó.
 - Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích v0.6 chuyển URL chủ động; chưa chặn trình tải mặc định của trình duyệt. Có thể hẹn giờ một lần, hằng ngày hoặc hằng tuần cho các dòng đã chọn; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, cooldown qua restart còn pending.
-- URL đầy đủ không ghi vào SQLite; origin rút gọn, hash của URL hiệu lực và ETag được lưu để đối chiếu. Không dùng đây như kho thông tin bí mật, vì metadata, tên file và đường dẫn vẫn lưu cục bộ. Sau restart phải nhập URL lại.
+- URL đầy đủ không ghi vào SQLite; origin rút gọn, hash của URL hiệu lực và ETag được lưu để đối chiếu. Không dùng đây như kho thông tin bí mật, vì metadata, tên file và đường dẫn vẫn lưu cục bộ. Nếu chưa lưu nguồn bảo mật, bạn cần nhập URL lại sau khi khởi động.
 - Dữ liệu phân đoạn lưu gần file đích trong thư mục ẩn `.flowdown-ID`; ghép file cần gần gấp đôi dung lượng. Tạo file đích bằng hard link no-clobber trên cùng filesystem; filesystem không hỗ trợ hard link (một số FAT/exFAT/network volume) bị từ chối thay vì ghi đè. Không phải giải pháp phát hành cuối.
 - Không có SHA-256 từ nguồn tin cậy thì digest tự tính không chứng minh tính xác thực nguồn. Trường hợp response không khai báo độ dài, thành công dựa trên kết thúc HTTP hợp lệ, không phải xác minh độ dài độc lập.
 - UI có song ngữ cơ bản; thông báo lỗi engine và một số nhãn vẫn là English. VietFetch lưu ngôn ngữ và giao diện theo từng thư mục dữ liệu khi bạn đổi bằng nút trong ứng dụng. Các cờ `--lang` và `--theme` chỉ áp dụng cho lần chạy hiện tại. Trên Windows và macOS, chọn **Ứng dụng → Thu vào khay hệ thống** để ẩn cửa sổ và giữ các lượt tải đang chạy. Dùng **Mở VietFetch** hoặc **Thoát VietFetch** từ biểu tượng khay. Khả năng truy cập kiểm thử bằng screen reader thật, adaptive scaling hoàn chỉnh hoặc virtualization cho hàng nghìn bản ghi.
@@ -172,7 +172,7 @@ VietFetch gợi ý thư mục con theo phần mở rộng trong Downloads. Bạn
 ### Lập lịch, giới hạn tốc độ và quản lý hàng đợi
 
 - Chọn một hoặc nhiều dòng rồi mở **Hẹn giờ**. Các mốc +5, +15, +30, +60 phút tính từ lúc bấm. Khi chọn nhiều dòng, VietFetch lấy thứ tự hiển thị từ trên xuống. Khoảng cách 0–1.440 phút áp dụng giữa hai lượt liên tiếp. Ví dụ, ba lượt bắt đầu từ 20 giờ với khoảng cách 10 phút sẽ đủ điều kiện chạy lúc 20 giờ, 20 giờ 10 và 20 giờ 20. Giờ dừng chung phải sau thời điểm cuối. Hàng đợi và giới hạn máy chủ vẫn có thể làm lượt tải bắt đầu muộn hơn.
-- Lịch chỉ chạy khi ứng dụng mở. Sau khi khởi động lại, cần xác nhận lại URL và lịch. Nếu một dòng thiếu nguồn hoặc thời gian không hợp lệ, cả đợt giữ nguyên lịch cũ. Để hủy nhiều lịch, chọn các dòng đã hẹn giờ rồi chọn **Hẹn giờ → Hủy lịch**.
+- Lịch chỉ chạy khi ứng dụng mở. Nếu chưa bật khôi phục và lưu URL, cần xác nhận lại lịch sau khi khởi động. Nếu một dòng thiếu nguồn hoặc thời gian không hợp lệ, cả đợt giữ nguyên lịch cũ. Để hủy nhiều lịch, chọn các dòng đã hẹn giờ rồi chọn **Hẹn giờ → Hủy lịch**.
 - Mở **Hàng đợi** để chỉnh nhóm, ưu tiên hoặc tốc độ. Khi chọn nhiều dòng, đánh dấu những mục muốn sửa. Mức 512 KiB/s áp dụng riêng cho mỗi lượt được chọn. Nhập 0 để bỏ giới hạn riêng. Giới hạn tổng vẫn áp dụng. Tốc độ được điều tiết trước khi ghi dữ liệu, có thể khác lưu lượng tức thời trên mạng.
 - Từ cửa sổ tiến trình, chọn **Đổi giới hạn** để cập nhật khi đang tải. Tốc độ trung bình hiển thị có thể thay đổi chậm hơn mức giới hạn vừa đặt.
 - **Đang chờ** xếp theo ưu tiên rồi đến thứ tự tạo, các lượt chờ thử lại ở cuối. **Đã hẹn giờ** xếp theo thời gian bắt đầu. Nhấp tiêu đề cột ba lần để trở về thứ tự mặc định.
@@ -184,7 +184,7 @@ Trong **Hẹn giờ → Lặp lại**, chọn **Một lần**, **Hằng ngày** 
 - Khi tải thành công, VietFetch giữ tệp cũ và tạo lịch cho bản tiếp theo trong cùng thư mục, ví dụ `BaoCao-20270105-080000.pdf`. Các bản tích lũy cho đến khi bạn dọn dẹp. Kiểm tra dung lượng trống định kỳ.
 - Kỳ sau giữ URL trong bộ nhớ phiên, tên nhóm, mức ưu tiên, giới hạn, số kết nối và mã SHA-256 đã nhập. Với nguồn thay đổi nội dung, mã cũ có thể không khớp. Khi đó VietFetch dừng để bạn kiểm tra.
 - Khi hết khung giờ mà tệp chưa xong, kỳ sau tiếp tục lượt đó nếu máy chủ hỗ trợ. VietFetch bỏ qua các kỳ đã lỡ. Nếu URL hết hạn hoặc có lỗi cần xử lý, mở lại **Hẹn giờ** để xác nhận nguồn và lịch.
-- Để dừng chuỗi, chọn lượt tiếp theo trong **Đã hẹn giờ → Hẹn giờ → Hủy lịch**. Tạm dừng thủ công cũng hủy lịch. Sau khi mở lại ứng dụng, xác nhận lại URL và thời điểm bắt đầu.
+- Để dừng chuỗi, chọn lượt tiếp theo trong **Đã hẹn giờ → Hẹn giờ → Hủy lịch**. Tạm dừng thủ công cũng hủy lịch. Mỗi bản tải mới có mã riêng. Muốn khôi phục lịch sau khi thoát, hãy lưu URL cho lượt kế tiếp đang chờ.
 
 ### Tắt máy khi tải xong
 
@@ -193,3 +193,17 @@ Nhấn **Tắt máy khi tải xong** ở đầu danh sách và xác nhận số 
 Khi tất cả lượt đã hoàn tất và các luồng tải đã kết thúc, VietFetch hiện cửa sổ đếm ngược 60 giây. Hãy lưu công việc trong ứng dụng khác. Nhấn **Hủy tắt máy**, Esc hoặc đóng cửa sổ đếm ngược để hủy. Thêm lượt mới, xóa lượt trong danh sách chờ, tạm dừng, phát sinh lỗi cần xử lý hoặc thoát VietFetch cũng hủy yêu cầu. Nếu hộp thoại khác đang mở, bộ đếm chờ đến khi bạn đóng hộp thoại đó.
 
 Ứng dụng gửi yêu cầu tắt máy cho hệ điều hành sau đếm ngược, không tự nâng quyền. Windows, macOS hoặc Linux dùng systemd có thể yêu cầu cấp quyền hoặc từ chối. Sau khi yêu cầu đã gửi, VietFetch không thể thu hồi.
+
+## Khởi động và khôi phục hàng đợi
+
+Trong **Cài đặt tải**, ba tùy chọn độc lập đều mặc định tắt. Nhấn **Lưu** để áp dụng.
+
+- **Mở VietFetch khi đăng nhập máy tính** đăng ký ứng dụng cho tài khoản hiện tại. Windows dùng mục Run của người dùng, macOS dùng LaunchAgent và Linux dùng XDG Autostart. Ứng dụng mở với thư mục dữ liệu đã chọn. Bỏ chọn rồi lưu để gỡ đăng ký trước khi di chuyển ứng dụng. VietFetch không ghi đè mục khởi động có nội dung khác.
+- **Khôi phục hàng đợi từ URL đã lưu bảo mật** chỉ áp dụng với các lượt bạn đã chọn **Ứng dụng → URL đã lưu bảo mật → Lưu URL hiện tại**. Khi chạy từ mã nguồn, cài gói tùy chọn bằng `python -m pip install keyring` trong cùng môi trường Python. Linux cần dịch vụ Secret Service đang hoạt động. Với URL đã lưu từ phiên bản cũ, cần lưu lại URL hiện tại để bật khôi phục cho lượt đó.
+- **Bật tiếp nhận từ trình duyệt khi mở VietFetch** tạo phiên kết nối mới khi ứng dụng mở. Vẫn cần cài tiện ích và đăng ký chương trình kết nối. Tắt tiếp nhận trong hộp thoại Trình duyệt chỉ tác động phiên hiện tại.
+
+Khi mở lại, VietFetch kiểm tra nguồn đã lưu và phục hồi các lượt đang chờ, đang tải, đang xác minh, đang chờ thử lại hoặc đã hẹn giờ. Tệp tải một luồng có dữ liệu dở, lượt đã tạm dừng thủ công, URL đã thay đổi, kho bị khóa và tệp đích đã tồn tại không tự tải. Kiểm tra mục **Cần xử lý**. Lịch lặp đã hết khung giờ chuyển sang kỳ kế tiếp. Lịch chưa có giờ dừng có thể chạy ngay nếu đã đến giờ. Tùy chọn tắt máy không tự bật lại.
+
+### Gửi nhiều liên kết từ trình duyệt
+
+Mở tiện ích trên trang có tệp, giữ Ctrl/⌘ hoặc Shift để chọn nhiều liên kết và bấm **Kiểm tra … liên kết trong VietFetch**. Kiểm tra nguồn, nơi lưu và tên tệp trước khi xác nhận. Tối đa 100 liên kết mỗi yêu cầu, tổng dung lượng thông điệp tối đa 15.872 byte. Nếu vượt giới hạn, hãy chia nhỏ danh sách. Cập nhật cả tiện ích và chương trình kết nối trước khi sử dụng tính năng này.

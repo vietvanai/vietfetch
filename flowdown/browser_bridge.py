@@ -69,6 +69,12 @@ def request(value):
     action = value.get('action')
     if action == 'ping' and set(value) == {'v', 'action'}:
         return value
+    if action == 'offer_many':
+        if (set(value) != {'v','action','urls'} or type(value['urls']) is not list
+                or not 1 <= len(value['urls']) <= 100 or len(encode(value)) > MAX_FRAME-512):
+            raise ValueError('Invalid request')
+        urls = [request({'v':1,'action':'offer','url':url})['url'] for url in value['urls']]
+        return {'v':1, 'action':'offer_many', 'urls':list(dict.fromkeys(urls))}
     if action != 'offer' or set(value) != {'v', 'action', 'url'} or type(value['url']) is not str:
         raise ValueError('Invalid request')
     url = value['url']
@@ -230,7 +236,7 @@ class BrowserBridge:
         if msg['action'] == 'ping':
             return response('ready')
         try:
-            self.inbox.put_nowait(msg['url'])
+            self.inbox.put_nowait(msg['urls'] if msg['action']=='offer_many' else msg['url'])
         except queue.Full:
             return response('busy')
         return response('queued')

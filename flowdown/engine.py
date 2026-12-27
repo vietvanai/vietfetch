@@ -310,11 +310,17 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
+        for col, spec in (('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
         self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
         self._recover_publications()
+        self.restore_candidates = {
+            r['id']: (r['restore_state'] or r['state'], r['retry_at'])
+            for r in self.db.execute("SELECT * FROM downloads WHERE saved_source=1 AND vault_digest IS NOT NULL AND state!='completed'")
+            if (r['restore_state'] or r['state']) in ('queued','scheduled','probing','downloading','verifying','retry_wait')
+        }
+        self.db.execute("UPDATE downloads SET restore_state=NULL WHERE restore_state IS NOT NULL")
         self.db.execute("UPDATE downloads SET state='needs_link', error='Re-enter the source URL to resume safely.', retry_at=NULL, retry_count=0 WHERE state IN ('queued','probing','downloading','pausing','verifying','paused','error','needs_link','scheduled','retry_wait')")
         self.db.commit()
         self.urls = {}  # Private URLs are never written to this database.
@@ -588,6 +594,8 @@ class Engine:
                 self.db.executemany("""UPDATE downloads SET state='scheduled',scheduled_at=?,
                     stop_at=?,origin=?,updated=?,repeat_days=?,repeat_name=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
             if new_url is not None:
+                if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
+                    self._set(keys[0], vault_digest=None)
                 self.urls[keys[0]] = url
             for key in keys:
                 self.retry_deadlines.pop(key, None)
@@ -615,7 +623,7 @@ class Engine:
         with self.lock:
             row = self._get(key)
             self.retry_deadlines.pop(key, None)
-            if self.closed and row['repeat_days']:
+            if self.closed and (row['repeat_days'] or row['restore_state']):
                 self._set(key, state='needs_link', retry_at=None, error='Re-enter URL and confirm a new schedule.')
             elif row['repeat_days'] and row['stop_at'] is not None and now >= row['stop_at']:
                 start, end = next_window(row['scheduled_at'], row['stop_at'], row['repeat_days'], now)
@@ -725,12 +733,63 @@ class Engine:
             if self.closed: raise DownloadError('VietFetch is closing.')
             row = self._get(id)
             if id in self.workers or row['state'] == 'completed': raise DownloadError('Task cannot be resumed now.')
-            if new_url is not None: self.urls[id] = validate_url(new_url)
+            if new_url is not None:
+                url = validate_url(new_url)
+                if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
+                    self._set(id, vault_digest=None)
+                self.urls[id] = url
             if id not in self.urls:
                 self._set(id,state='needs_link',error='Re-enter the source URL.'); return
             self.retry_deadlines.pop(id,None)
             self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
             self._dispatch()
+
+    def startup_options(self):
+        with self.lock:
+            values = dict(self.db.execute("SELECT key,value FROM settings WHERE key IN ('restore_queue','browser_start')"))
+            return tuple(values.get(key, 0) == 1 for key in ('restore_queue','browser_start'))
+
+    def save_startup_options(self, restore, browser):
+        with self.lock, self.db:
+            self.db.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
+                                [('restore_queue', int(restore)), ('browser_start', int(browser))])
+
+    def restore_queue(self):
+        """Consume the startup snapshot once, admitting saved sources before dispatch."""
+        with self.lock:
+            if self.closed or not self.startup_options()[0]:
+                return 0, 0
+            candidates, self.restore_candidates = self.restore_candidates, {}
+            restored = 0
+            for key, (previous, retry_at) in candidates.items():
+                row = self._get(key)
+                if (row['state'] != 'needs_link' or not row['saved_source'] or
+                        (row['mode']=='single' and (row['downloaded'] or (self._workdir(row)/'single.part').exists()))
+                        or os.path.lexists(row['target'])):
+                    continue
+                try:
+                    url = self.vault.read(key)
+                    if not url or hashlib.sha256(url.encode()).hexdigest() != row['vault_digest']:
+                        continue
+                    url = validate_url(url)
+                except (ValueError, DownloadError, OSError):
+                    continue
+                now = time.time()
+                start, end = row['scheduled_at'], row['stop_at']
+                if end is not None and end <= now:
+                    if not row['repeat_days'] or start is None:
+                        continue
+                    start, end = next_window(start, end, row['repeat_days'], now)
+                state = 'scheduled' if start is not None and start > now else 'queued'
+                if previous == 'retry_wait' and retry_at and retry_at > now and state == 'queued':
+                    state = 'retry_wait'
+                    self.retry_deadlines[key] = time.monotonic() + retry_at-now
+                self.urls[key] = url
+                self._set(key, state=state, scheduled_at=start, stop_at=end, error=None,
+                          retry_at=retry_at if state=='retry_wait' else None)
+                restored += 1
+            self._dispatch()
+            return restored, len(candidates)-restored
 
     def remember_source(self, id):
         with self.lock:
@@ -744,13 +803,20 @@ class Engine:
             # interruption, a missing vault item is handled like an expired link.
             if not row['saved_source']:
                 self._set(id, saved_source=1)
-            self.vault.save(id, url)
+            self._set(id, vault_digest=None)
+            try:
+                self.vault.save(id, url)
+            except ValueError:
+                if not row['saved_source']:
+                    self._set(id, saved_source=0)
+                raise
+            self._set(id, vault_digest=hashlib.sha256(url.encode()).hexdigest())
 
     def forget_source(self, id):
         with self.lock:
             if self._get(id)['saved_source']:
                 self.vault.delete(id)
-                self._set(id, saved_source=0)
+                self._set(id, saved_source=0, vault_digest=None)
 
     def resume_from_vault(self, id):
         with self.lock:
@@ -761,7 +827,7 @@ class Engine:
                 raise DownloadError('No saved source is available for this download.')
             url = self.vault.read(id)
             if url is None:
-                self._set(id, saved_source=0)
+                self._set(id, saved_source=0, vault_digest=None)
                 raise DownloadError('The saved source is missing. Re-enter the download URL.')
             self.resume(id, url)
 
@@ -1004,6 +1070,10 @@ class Engine:
 
     def close(self):
         with self.lock:
+            if self.closed: return
+            self.db.execute("""UPDATE downloads SET restore_state=state WHERE saved_source=1
+                AND vault_digest IS NOT NULL AND state IN ('downloading','probing','verifying')""")
+            self.db.commit()
             self.closed = True
             self._scheduler_stop.set()
             for id,stop in self.stops.items(): stop.set()

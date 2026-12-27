@@ -6,12 +6,12 @@ from .engine import validate_url, suggested_name, DownloadError
 
 MAX_BATCH = 100
 
-def expand_urls(text):
+def expand_urls(text, literal=False):
     result=[]
     for line in text.splitlines():
         line=line.strip()
         if not line: continue
-        matches=list(re.finditer(r'\[(\d{1,8})-(\d{1,8})\]',line))
+        matches=[] if literal else list(re.finditer(r'\[(\d{1,8})-(\d{1,8})\]',line))
         if len(matches)>1: raise DownloadError('Only one numbered range per URL is supported.')
         if matches:
             m=matches[0]; a,b=map(int,m.groups())
@@ -53,7 +53,7 @@ def available_path(parent, name, used):
     return candidate
 
 
-def preview_batch(text,folder,reserved=(),organized=False):
+def preview_batch(text,folder,reserved=(),organized=False, literal=False):
     root=Path(folder).expanduser().resolve()
     if not root.is_dir(): raise DownloadError('Choose an existing destination folder.')
     # Resolve folder aliases like Engine.add while keeping the filename intact.
@@ -65,7 +65,7 @@ def preview_batch(text,folder,reserved=(),organized=False):
             folders[parent] = parent.expanduser().resolve()
         used.add(str(folders[parent] / target.name).casefold())
     result=[]
-    for url in expand_urls(text):
+    for url in expand_urls(text, literal):
         name=suggested_name(url)
         parent = category_dir(root, name) if organized else root
         p = available_path(parent, name, used)

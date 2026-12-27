@@ -10,9 +10,13 @@ Tải lại tiện ích sau khi cập nhật và xem quyền mới `activeTab` (
 
 Không tự chặn lượt tải của trình duyệt. Chọn liên kết trong tiện ích trước khi nhấp tải trên trang để tránh tải hai lần. Nếu trang bị hạn chế hoặc nút tải không có liên kết trực tiếp, hãy dán URL hợp lệ nếu có.
 
+### Gửi nhiều liên kết
+
+Giữ Ctrl/⌘ hoặc Shift để chọn nhiều mục trong danh sách, sau đó gửi cả đợt sang VietFetch. Mỗi đợt có tối đa 100 URL, toàn bộ yêu cầu JSON không quá 15.872 byte. URL trùng được gộp. VietFetch coi mỗi dòng nhận từ trình duyệt là một URL nguyên văn, không mở rộng mẫu số trong ngoặc vuông. Kiểm tra danh sách trước khi xác nhận tải. Nếu chương trình kết nối chưa hỗ trợ gửi nhiều mục, hãy cập nhật cả tiện ích và chương trình kết nối.
+
 ## 1. Mở ứng dụng desktop
 
-Từ thư mục giải nén, có Python 3.10+ cùng Tkinter: Windows chạy `run_windows.cmd` hoặc `py -3 -m vietfetch`; macOS chạy `python3 -m vietfetch`. Dùng thư mục dữ liệu mặc định (không truyền `--data-dir`) khi thử extension. Mở **Trình duyệt → Bật tiếp nhận → Đóng**. Mỗi lần mở app đều phải bật lại. Khi ứng dụng tắt, host không tự mở app và không giữ URL trên đĩa.
+Từ thư mục giải nén, có Python 3.10+ cùng Tkinter: Windows chạy `run_windows.cmd` hoặc `py -3 -m vietfetch`; macOS chạy `python3 -m vietfetch`. Dùng thư mục dữ liệu mặc định (không truyền `--data-dir`) khi thử extension. Mở **Trình duyệt → Bật tiếp nhận → Đóng**. Để tự kết nối lần sau, bật **Cài đặt tải → Bật tiếp nhận từ trình duyệt khi mở VietFetch**. Khi ứng dụng tắt, host không tự mở app và không giữ URL trên đĩa.
 
 ## 2. Nạp tiện ích nguồn trong profile thử nghiệm
 
@@ -83,7 +87,7 @@ Trên Windows dùng `--host` như khi đăng ký; thực hiện trước khi xó
 
 ## 6. Giới hạn bảo mật
 
-Native host chỉ xử lý ping/offer theo schema, tối đa frame 16 KiB và URL 8 KiB. Kênh app cục bộ có token theo phiên (mode 0600 trên POSIX, socket trong thư mục riêng); Windows sử dụng quyền mặc định của thư mục người dùng/named pipe, chưa audit ACL. Không gửi URL qua command line, không lưu URL vào descriptor phiên. Mỗi request cần xác nhận desktop để tạo job. Quyền cùng tài khoản OS vẫn là trust boundary; chương trình cùng tài khoản có thể đọc file/session token hoặc gây từ chối dịch vụ. IPC Unix có deadline đọc toàn khung từ v0.7; Windows named pipe vẫn cần hardening timeout/ACL, giới hạn thời gian kết nối/ghi và kiểm định native trước phát hành. Không lưu credential trong vault và không hỗ trợ đăng nhập cookie/OAuth. Không cài chương trình bên thứ ba không tin cậy.
+Native host xử lý ping, offer và offer_many theo schema, tối đa frame 16 KiB và URL 8 KiB. Kênh app cục bộ có token theo phiên (mode 0600 trên POSIX, socket trong thư mục riêng); Windows sử dụng quyền mặc định của thư mục người dùng/named pipe, chưa audit ACL. Không gửi URL qua command line, không lưu URL vào descriptor phiên. Mỗi request cần xác nhận desktop để tạo job. Quyền cùng tài khoản OS vẫn là trust boundary; chương trình cùng tài khoản có thể đọc file/session token hoặc gây từ chối dịch vụ. IPC Unix có deadline đọc toàn khung từ v0.7; Windows named pipe vẫn cần hardening timeout/ACL, giới hạn thời gian kết nối/ghi và kiểm định native trước phát hành. Không lưu credential trong vault và không hỗ trợ đăng nhập cookie/OAuth. Không cài chương trình bên thứ ba không tin cậy.
 
 ## Tài liệu tham chiếu
 

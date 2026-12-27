@@ -18,12 +18,20 @@ for (const kind of ['chromium','firefox']) {
     action:{setBadgeText(){}}};
   if(kind === 'chromium') chrome.scripting = {executeScript(args,cb){cb([{result:urls}])}};
   vm.runInNewContext(read('popup.js'),{document,chrome,URL,TextEncoder});
-  nodes.detected.value = '1';
+  nodes.detected.selectedOptions = [{value:'1'}];
   nodes.detected.change();
   assert.equal(nodes.url.value,urls[1]);
   assert.equal(sent.length,0);
   nodes.form.submit({preventDefault(){}});
   assert.equal(sent.length,1);
   assert.equal(sent[0].url,urls[1]);
+  nodes.detected.selectedOptions = [{value:'0'}, {value:'1'}];
+  nodes.detected.change();
+  assert.equal(nodes.multi.hidden,false);
+  assert.equal(sent.length,1);
+  nodes.multi.click();
+  assert.equal(sent[1].action,'offer_many');
+  assert.deepEqual([...sent[1].urls],[...urls]);
+  assert.equal(nodes.multi.hidden,true);
   console.log(kind,'OK');
 }

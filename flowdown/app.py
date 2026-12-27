@@ -16,6 +16,7 @@ from pathlib import Path
 from . import __version__
 from .messages import diagnostic
 from .power import FinishPlan, request_shutdown
+from . import login
 from .toolbar import build_toolbar
 from .transfer_view import TransferWindow
 from .tray import Tray
@@ -58,7 +59,7 @@ WORDS['en'].update({
 WORDS['vi'].update({
     'source_vault': 'URL đã lưu bảo mật', 'source_select': 'Chọn một lượt tải trước.',
     'source_vault_hint': 'Chỉ lưu URL khi bạn chọn Lưu URL hiện tại. VietFetch sẽ dùng kho bảo mật của hệ điều hành.',
-    'source_saved': 'Đã yêu cầu lưu URL cho lượt tải này.', 'source_unsaved': 'Chưa lưu URL.',
+    'source_saved': 'Đã lưu URL của lượt tải này.', 'source_unsaved': 'Hãy lưu URL hiện tại để khôi phục tự động.',
     'source_save': 'Lưu URL hiện tại', 'source_forget': 'Quên URL đã lưu', 'source_resume': 'Tải tiếp bằng URL đã lưu',
 })
 WORDS['en'].update({
@@ -178,6 +179,26 @@ WORDS['en'].update(
     power_fail='Could not request shutdown. Check system permissions.')
 
 
+WORDS['vi'].update(
+    login='Mở VietFetch khi đăng nhập máy tính', restore='Khôi phục hàng đợi từ URL đã lưu bảo mật',
+    bridge_start='Bật tiếp nhận từ trình duyệt khi mở VietFetch',
+    startup_help='Chỉ khôi phục lượt đã lưu URL trong kho hệ điều hành. Lượt tạm dừng hoặc cần tải lại từ đầu vẫn chờ bạn xác nhận.',
+    login_error='Không thể cập nhật mục tự khởi động. Kiểm tra quyền và đường dẫn đã đăng ký.',
+    recovery='Đã khôi phục {ok} lượt. Cần kiểm tra thêm {skip} lượt trong mục Cần xử lý.',
+    review_many='Liên kết từ trình duyệt. Kiểm tra từng URL và thư mục lưu trước khi xác nhận. Mỗi dòng là một URL riêng.',
+    browser_hint='Cài tiện ích và đăng ký chương trình kết nối. Có thể bật tiếp nhận khi mở ứng dụng trong Cài đặt tải. Luôn xác nhận trước khi tải.',
+    schedule_hint='Giữ ứng dụng mở. Sau khi khởi động lại, lịch cần URL đã lưu bảo mật và tùy chọn khôi phục hoặc xác nhận thủ công.')
+WORDS['en'].update(
+    login='Open VietFetch at sign-in', restore='Restore queue using securely saved URLs',
+    bridge_start='Enable browser handoff at startup',
+    startup_help='Only URLs saved to the system vault can restart automatically. Paused downloads and single-stream restarts require confirmation.',
+    login_error='Cannot change the login entry. Check permissions and registered paths.',
+    recovery='Restored {ok} downloads. Review {skip} remaining items under Needs attention.',
+    review_many='Review these browser links and destination before confirming. Each line is a literal URL.',
+    browser_hint='Install the extension and register the native host. Enable handoff at startup in Download settings. Downloads require confirmation.',
+    schedule_hint='Keep the app open. After restart, schedules require a saved URL and queue restoration or manual confirmation.')
+
+
 def repeat_key(days):
     return {1:'daily',7:'weekly'}.get(days,'once')
 
@@ -256,7 +277,16 @@ class App:
             # Native bundle icon remains available on Tk builds without wm iconphoto.
             pass
         self.root.bind_all('<Control-n>',lambda e:self.add_dialog()); self.root.bind_all('<Command-n>',lambda e:self.add_dialog())
+        restore, browser = engine.startup_options()
+        restored, skipped = engine.restore_queue() if restore else (0,0)
         self.build()
+        if browser:
+            try:
+                self.bridge = BrowserBridge(engine.data_dir)
+            except (OSError,ValueError):
+                messagebox.showwarning('VietFetch',self.t('browser_failed'),parent=root)
+        if skipped:
+            messagebox.showinfo('VietFetch',self.t('recovery').format(ok=restored,skip=skipped),parent=root)
         self.poll_after = self.root.after(150, self.poll)
         self.update_after = self.root.after(1200, self._check_updates_at_startup) if self.update_auto.get() else None
     def t(self,key): return WORDS[self.lang].get(key,key)
@@ -290,11 +320,12 @@ class App:
         self.brand_image=tk.PhotoImage(master=self.root,file=str(ASSETS/f'lockup-{self.theme}.png'))
         self.brand_label=ttk.Label(side,text='VietFetch',image=self.brand_image,style='Side.TLabel',compound='none')
         self.brand_label.pack(anchor='w',pady=(0,3))
-        if sys.platform in ('win32', 'darwin'):
+        if sys.platform in ('win32', 'darwin', 'linux'):
             menu = tk.Menu(self.root, tearoff=False)
             app_menu = tk.Menu(menu, tearoff=False)
             app_menu.add_command(label=self.t('source_vault'), command=self.vault_dialog)
-            app_menu.add_command(label=self.t('tray_hide'), command=self.hide_to_tray)
+            if sys.platform != 'linux':
+                app_menu.add_command(label=self.t('tray_hide'), command=self.hide_to_tray)
             app_menu.add_separator()
             app_menu.add_command(label=self.t('update_check'), command=self.check_updates)
             app_menu.add_checkbutton(label=self.t('update_auto'), variable=self.update_auto, command=self.save_update_preference)
@@ -732,7 +763,7 @@ class App:
         if download_id is None:
             messagebox.showinfo('VietFetch', self.t('source_select'), parent=self.root)
             return
-        window = self.dialog(self.t('source_vault'), 560, 275)
+        window = self.dialog(self.t('source_vault'), 680, 290)
         frame = ttk.Frame(window, padding=20)
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text=self.current[download_id]['name'], wraplength=500).pack(anchor='w')
@@ -745,7 +776,7 @@ class App:
         def update():
             row = self.engine._get(download_id)
             saved = bool(row['saved_source'])
-            status.configure(text=self.t('source_saved' if saved else 'source_unsaved'))
+            status.configure(text=self.t('source_saved' if row['vault_digest'] else 'source_unsaved'))
             save.configure(state='normal' if self.engine.has_source(download_id) else 'disabled')
             forget.configure(state='normal' if saved else 'disabled')
             resume.configure(state='normal' if saved and row['state'] in ('needs_link', 'paused', 'error') else 'disabled')
@@ -906,7 +937,11 @@ class App:
         if self.bridge and not self.modal_open():
             url=self.bridge.take()
             if url is not None:
-                self.root.deiconify(); self.root.lift(); self.add_dialog(initial_url=url)
+                self.root.deiconify(); self.root.lift()
+                if isinstance(url, list):
+                    self.batch_dialog(url)
+                else:
+                    self.add_dialog(initial_url=url)
         self.poll_after = self.root.after(400, self.poll)
     def action(self,fn):
         if self.closing:return
@@ -966,16 +1001,39 @@ class App:
         update()
     def settings_dialog(self):
         if self.closing:return
-        w=self.dialog(self.t('settings'),560,340); w.minsize(520,330)
+        w=self.dialog(self.t('settings'),610,565); w.minsize(570,540)
         f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
         config=self.engine.settings(); cap=tk.StringVar(value=str(config['global_limit']//1024)); attempts=tk.StringVar(value=str(config['max_retries']))
         ttk.Label(f,text=self.t('settings_hint'),wraplength=475,style='Muted.TLabel').pack(anchor='w',pady=(0,12))
         for key,var in [('global_limit',cap),('retry_count',attempts)]:
             ttk.Label(f,text=self.t(key)).pack(anchor='w',pady=(6,3)); ttk.Entry(f,textvariable=var).pack(fill='x')
+        restore, browser = self.engine.startup_options()
+        try:
+            registered = login.configure(self.engine.data_dir)
+        except OSError:
+            registered = None
+        launch = tk.BooleanVar(value=bool(registered))
+        recover = tk.BooleanVar(value=restore)
+        handoff = tk.BooleanVar(value=browser)
+        ttk.Separator(f).pack(fill='x',pady=8)
+        ttk.Checkbutton(f,text=self.t('login'),variable=launch,
+                        state='disabled' if registered is None else 'normal').pack(anchor='w')
+        ttk.Checkbutton(f,text=self.t('restore'),variable=recover).pack(anchor='w')
+        ttk.Checkbutton(f,text=self.t('bridge_start'),variable=handoff).pack(anchor='w')
+        ttk.Label(f,text=self.t('startup_help'),style='Muted.TLabel',wraplength=520).pack(anchor='w',pady=5)
         buttons=ttk.Frame(f);buttons.pack(side='bottom',fill='x',pady=(8,0))
         error=ttk.Label(f,text='',wraplength=475,foreground=self.c['danger']);error.pack(anchor='w',pady=6)
+        if registered is None: error.configure(text=self.t('login_error'))
         def submit():
-            try:self.engine.configure(int(cap.get())*1024,int(attempts.get()));w.destroy();self.refresh()
+            try:
+                self.engine.configure(int(cap.get())*1024,int(attempts.get()))
+                if registered is not None:
+                    login.configure(self.engine.data_dir, launch.get())
+                self.engine.save_startup_options(recover.get(),handoff.get())
+                w.destroy()
+                self.refresh()
+            except OSError:
+                error.configure(text=self.t('login_error'))
             except (ValueError,DownloadError) as e:error.config(text=diagnostic(e, self.lang))
         ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
     def queue_dialog(self, download_id=None):
@@ -1177,10 +1235,12 @@ class App:
             except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
         buttons=ttk.Frame(f); buttons.grid(row=11,column=0,columnspan=2,sticky='e',pady=12)
         ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
-    def batch_dialog(self):
+    def batch_dialog(self, browser_urls=None):
         if self.closing:return
         w=self.dialog(self.t('batch'),740,600); w.minsize(650,570); f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)
-        ttk.Label(f,text=self.t('batch_hint'),wraplength=675).pack(anchor='w',pady=(0,8)); urls=tk.Text(f,height=6,wrap='none',bg=self.c['panel'],fg=self.c['text'],insertbackground=self.c['text']); urls.pack(fill='x')
+        ttk.Label(f,text=self.t('review_many' if browser_urls else 'batch_hint'),wraplength=675).pack(anchor='w',pady=(0,8)); urls=tk.Text(f,height=6,wrap='none',bg=self.c['panel'],fg=self.c['text'],insertbackground=self.c['text']); urls.pack(fill='x')
+        if browser_urls:
+            urls.insert('1.0', '\n'.join(browser_urls))
         folder=tk.StringVar(value=str(Path.home()/'Downloads')); row=ttk.Frame(f); row.pack(fill='x',pady=8); ttk.Entry(row,textvariable=folder).pack(side='left',fill='x',expand=True)
         def pick():
             path=filedialog.askdirectory(parent=w)
@@ -1194,7 +1254,7 @@ class App:
             nonlocal snapshot,jobs
             try:
                 snapshot=(urls.get('1.0','end-1c'),folder.get(),organize.get())
-                jobs=preview_batch(*snapshot[:2],[r['target'] for r in self.engine.list()], organized=snapshot[2])
+                jobs=preview_batch(*snapshot[:2],[r['target'] for r in self.engine.list()], organized=snapshot[2],literal=bool(browser_urls))
                 preview.delete(0,'end')
                 for _,p in jobs:preview.insert('end',str(p.relative_to(Path(folder.get()).expanduser().resolve())))
                 error.config(text=f"{len(jobs)} {self.t('files')} · {folder.get()}"); confirm.configure(state='normal')
@@ -1212,6 +1272,8 @@ class App:
             except (DownloadError,OSError,ValueError) as e:messagebox.showerror('VietFetch',self.t('added').format(count=added,total=len(jobs))+' '+diagnostic(e, self.lang),parent=w)
             w.destroy(); self.clear_filters()
         buttons=ttk.Frame(f);buttons.pack(fill='x',pady=(5,0));ttk.Button(buttons,text=self.t('preview'),command=show).pack(side='left');confirm=ttk.Button(buttons,text=self.t('confirm'),style='Primary.TButton',state='disabled',command=submit);confirm.pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+        if browser_urls: show()
+
     def close(self):
         if self.closing:return
         self.closing=True
