@@ -26,8 +26,8 @@ LINUX = {'chrome': 'google-chrome', 'edge': 'microsoft-edge', 'brave': 'BraveSof
 
 def extension_id(browser):
     if browser == 'firefox':
-        return json.loads((ROOT/'browser/firefox/manifest.json').read_text())['browser_specific_settings']['gecko']['id']
-    key = json.loads((ROOT/'browser/chromium/manifest.json').read_text())['key']
+        return json.loads((ROOT/'browser/firefox/manifest.json').read_text(encoding='utf-8'))['browser_specific_settings']['gecko']['id']
+    key = json.loads((ROOT/'browser/chromium/manifest.json').read_text(encoding='utf-8'))['key']
     return ''.join(chr(97 + int(n, 16)) for n in hashlib.sha256(base64.b64decode(key, validate=True)).hexdigest()[:32])
 
 

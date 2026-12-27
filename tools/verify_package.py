@@ -8,15 +8,23 @@ OUT=ROOT/'release-out'
 
 
 def verify_registration_preview(host):
-    command = [str(host), '--register-browser', 'chrome']
-    output = subprocess.run(command, capture_output=True, check=True, timeout=30).stdout
-    result = json.loads(output)
-    content = result['content']
-    if result['apply'] or result['operation'] != 'register' or Path(content['path']) != host.resolve():
-        raise RuntimeError('Bundled host registration preview failed.')
-    if (content['name'] != 'com.vietfetch.handoff' or content['type'] != 'stdio'
-            or content['allowed_origins'] != ['chrome-extension://ckkboiobggcfgonlichhndcgfjoghban/']):
-        raise RuntimeError('Unexpected browser registration allowlist.')
+    paths = set()
+    for browser in ('chrome', 'edge', 'brave', 'firefox'):
+        command = [str(host), '--register-browser', browser]
+        output = subprocess.run(command, capture_output=True, check=True, timeout=30).stdout
+        result = json.loads(output)
+        content = result['content']
+        path = Path(result['manifest'])
+        if (result['apply'] or result['operation'] != 'register' or path in paths
+                or Path(content['path']) != host.resolve()):
+            raise RuntimeError(f'Bundled host registration preview failed for {browser}.')
+        paths.add(path)
+        allowed = {k: v for k, v in content.items() if k.startswith('allowed_')}
+        expected = ({'allowed_extensions': ['handoff@vietfetch.local']} if browser == 'firefox'
+                    else {'allowed_origins': ['chrome-extension://ckkboiobggcfgonlichhndcgfjoghban/']})
+        if (content['name'] != 'com.vietfetch.handoff' or content['type'] != 'stdio'
+                or allowed != expected):
+            raise RuntimeError(f'Unexpected browser registration allowlist for {browser}.')
 
 
 def smoke(app,host,report):
