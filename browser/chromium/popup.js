@@ -33,3 +33,36 @@ document.getElementById('form').addEventListener('submit', e => {
   send('offer', url);
 });
 document.getElementById('check').addEventListener('click', () => send('ping'));
+
+function listDownloads(urls) {
+  const list = document.getElementById('detected');
+  const caption = document.getElementById('result');
+  caption.textContent = !urls ? 'Không thể đọc liên kết trên trang này.' :
+    urls.length ? 'Đã tìm thấy ' + urls.length + ' liên kết. Chọn để điền URL.' : 'Không tìm thấy liên kết tệp trực tiếp.';
+  if (!urls || !urls.length) return;
+  urls.forEach((href, index) => {
+    const url = new URL(href);
+    const option = document.createElement('option');
+    option.textContent = (index + 1) + '. ' + url.hostname + ' / ' + (url.pathname.split('/').pop() || 'Tệp');
+    option.value = String(index);
+    list.appendChild(option);
+  });
+  list.hidden = false;
+  list.addEventListener('change', () => {
+    if (list.value !== '') input.value = urls[Number(list.value)];
+  });
+}
+
+chrome.tabs.query({active: true, currentWindow: true}, tabs => {
+  if (chrome.runtime.lastError || !tabs || !tabs.length) return listDownloads(null);
+  const tabId = tabs[0].id;
+  if (chrome.scripting) {
+    chrome.scripting.executeScript({target: {tabId}, files: ['detect.js']}, results => {
+      listDownloads(chrome.runtime.lastError ? null : results?.[0]?.result);
+    });
+  } else {
+    chrome.tabs.executeScript(tabId, {file: 'detect.js'}, results => {
+      listDownloads(chrome.runtime.lastError ? null : results?.[0]);
+    });
+  }
+});

@@ -94,7 +94,9 @@ class RegistrationTests(unittest.TestCase):
     def test_exact_browser_permissions(self):
         for kind in ('chromium','firefox'):
             m=json.loads((ROOT/'browser'/kind/'manifest.json').read_text())
-            self.assertEqual(set(m['permissions']),{'contextMenus','nativeMessaging'});self.assertNotIn('host_permissions',m);self.assertNotIn('content_scripts',m);self.assertNotIn('externally_connectable',m)
+            expected = {'contextMenus', 'nativeMessaging', 'activeTab'}
+            if kind == 'chromium': expected.add('scripting')
+            self.assertEqual(set(m['permissions']), expected);self.assertNotIn('host_permissions',m);self.assertNotIn('content_scripts',m);self.assertNotIn('externally_connectable',m)
             self.assertTrue((ROOT/'browser'/kind/'popup.js').is_file())
     def test_allowlist_and_paths(self):
         for browser in BROWSERS:

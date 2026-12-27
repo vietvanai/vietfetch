@@ -57,7 +57,7 @@ python3 -m vietfetch --data-dir ./test-library --lang en --theme dark
 Chỉ tiếp nhận link do người dùng chủ động gửi và xác nhận. Xem hướng dẫn đầy đủ cho Chrome, Edge, Brave, Firefox và cách gỡ đăng ký tại [docs/BROWSER_SETUP.md](docs/BROWSER_SETUP.md).
 
 - Chạy VietFetch với thư mục dữ liệu mặc định khi thử native host. Mở **Trình duyệt → Bật tiếp nhận**. Mặc định tắt mỗi phiên; đóng ứng dụng sẽ hủy session và các link chưa xác nhận. Không tự mở ứng dụng từ tiện ích.
-- Tiện ích Chromium (Manifest V3) trong `browser/chromium/`, Firefox (Manifest V2 preview) trong `browser/firefox/`. Quyền duy nhất: `nativeMessaging`, `contextMenus`. Không có quyền cookies, tabs, downloads, truy cập nội dung website hoặc lưu trữ lịch sử URL. Không truyền header đăng nhập. Chỉ dùng link HTTP(S) trực tiếp mà bạn có quyền tải. Link yêu cầu cookie/OAuth không được hỗ trợ.
+- Tiện ích Chromium (Manifest V3) trong `browser/chromium/`, Firefox (Manifest V2 preview) trong `browser/firefox/`. Tiện ích dùng `nativeMessaging`, `contextMenus`, `activeTab` và thêm `scripting` trên Chromium để tìm liên kết khi mở tiện ích. Không yêu cầu quyền cookies, downloads hay đọc mọi trang thường trực. Không truyền header đăng nhập. Chỉ dùng link HTTP(S) trực tiếp mà bạn có quyền tải. Link yêu cầu cookie/OAuth không được hỗ trợ.
 - Native host sử dụng stdio có frame JSON; app sử dụng Unix domain socket hoặc Windows named pipe. Không mở HTTP server. Mỗi phiên có token ngẫu nhiên, hàng chờ tối đa 8 link, không đưa URL vào DB cho đến khi xác nhận (engine chỉ lưu origin/hash, không lưu URL đầy đủ). Chọn nơi lưu và xác nhận trong app trước khi có HTTP request. Đây là biện pháp kiểm soát ở biên tài khoản OS, không phải sandbox chống chương trình độc hại đang chạy dưới chính tài khoản của bạn.
 - **Nghiệm thu hiện tại:** 87/87 bài kiểm thử chạy tách nhóm trên Linux (gồm native host subprocess thực, IPC, UI và HTTP fixture). Kiểm thử end-to-end bằng Chromium chưa vượt qua bước mở trình duyệt trong môi trường ảo; chưa xác nhận Chrome/Edge/Brave/Firefox thực tế, Windows named pipe/Registry hay macOS native. Chưa phát hành extension store hoặc binary ký số.
 
@@ -162,3 +162,9 @@ See [GitHub release setup](docs/GITHUB_RELEASE_SETUP.md) for the local Git bundl
 Thanh công cụ phía trên danh sách có tám thao tác. Chọn một dòng và nhấn **Tiến trình** hoặc Enter để mở cửa sổ theo dõi riêng. Nhấp đúp lượt chưa hoàn tất cũng mở cửa sổ này. Khi thêm một URL bằng **Tải ngay**, cửa sổ tự mở. Tải hàng loạt không tự mở nhiều cửa sổ.
 
 Mỗi cửa sổ theo dõi một lượt tải, kể cả khi bạn lọc danh sách hoặc chọn tệp khác. Đóng cửa sổ tiến trình không dừng tải. Khi đang tải, biểu đồ hiển thị lượng dữ liệu đã nhận của từng đoạn, không phải số kết nối mạng đang mở. Tốc độ là trung bình của lần truyền hiện tại. Nếu máy chủ không cung cấp kích thước, VietFetch hiển thị số byte đã nhận và để trống tỷ lệ cùng thời gian còn lại.
+
+### Chọn nhiều lượt và phân loại tệp
+
+Giữ Ctrl (⌘ trên macOS) hoặc Shift khi chọn nhiều dòng. Ctrl+A (⌘A) trong bảng chọn các dòng đang hiển thị. Dùng **Tạm dừng** hoặc **Tiếp tục** để xử lý các dòng đã chọn sau khi xác nhận. Các thao tác riêng lẻ như xóa bị vô hiệu hóa khi chọn nhiều dòng.
+
+VietFetch gợi ý thư mục con theo phần mở rộng trong Downloads. Bạn có thể sửa nơi lưu trước khi tải. Khi tải hàng loạt, chọn thư mục gốc rồi xem trước đường dẫn. Bỏ chọn **Chia thư mục theo loại tệp** nếu muốn lưu chung. Thư mục con chỉ được tạo khi xác nhận.

@@ -1,6 +1,7 @@
 """Preview bounded batches; no file or network actions."""
 import re
 from pathlib import Path
+from .categories import category_for
 from .engine import validate_url, suggested_name, DownloadError
 
 MAX_BATCH = 100
@@ -25,7 +26,34 @@ def expand_urls(text):
     if not result: raise DownloadError('Enter at least one URL.')
     return result
 
-def preview_batch(text,folder,reserved=()):
+FOLDERS = dict(documents='Tài liệu', images='Hình ảnh', video='Video', audio='Âm thanh',
+               archives='Tệp nén', applications='Ứng dụng', other='Khác')
+
+
+def category_dir(root, filename, create=False):
+    root = Path(root).expanduser().resolve()
+    folder = root / FOLDERS[category_for(filename)]
+    if folder.is_symlink() or folder.resolve() != folder or (folder.exists() and not folder.is_dir()):
+        raise DownloadError('Choose an existing destination folder.')
+    if create:
+        folder.mkdir(exist_ok=True)
+        if folder.is_symlink() or folder.resolve() != folder:
+            raise DownloadError('Choose an existing destination folder.')
+    return folder
+
+
+def available_path(parent, name, used):
+    candidate = parent / name
+    i = 1
+    while candidate.exists() or candidate.is_symlink() or str(candidate).casefold() in used:
+        i += 1
+        suffix = Path(name).suffix
+        stem = Path(name).stem[:max(1,145-len(suffix))]
+        candidate = parent / f'{stem} ({i}){suffix}'
+    return candidate
+
+
+def preview_batch(text,folder,reserved=(),organized=False):
     root=Path(folder).expanduser().resolve()
     if not root.is_dir(): raise DownloadError('Choose an existing destination folder.')
     # Resolve folder aliases like Engine.add while keeping the filename intact.
@@ -38,10 +66,8 @@ def preview_batch(text,folder,reserved=()):
         used.add(str(folders[parent] / target.name).casefold())
     result=[]
     for url in expand_urls(text):
-        name=suggested_name(url); p=root/name; i=1
-        while p.exists() or p.is_symlink() or str(p).casefold() in used:
-            i+=1
-            suffix=Path(name).suffix; stem=Path(name).stem[:max(1,145-len(suffix))]
-            p=root/f'{stem} ({i}){suffix}'
+        name=suggested_name(url)
+        parent = category_dir(root, name) if organized else root
+        p = available_path(parent, name, used)
         used.add(str(p).casefold()); result.append((url,p))
     return result

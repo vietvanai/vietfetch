@@ -20,7 +20,7 @@ from .transfer_view import TransferWindow
 from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
-from .batch import preview_batch
+from .batch import available_path, category_dir, preview_batch
 from .schedule import parse_time, format_time, suggested_start
 from datetime import datetime
 
@@ -130,6 +130,16 @@ WORDS['vi'].update(monitor='Tiến trình', segments='Tiến độ từng đoạ
 WORDS['en'].update(monitor='Progress', segments='Segment progress', average_speed='Average speed',
                    monitor_hint='Closing this window does not stop the download.', await_data='Waiting for data…',
                    queue_edit='Queue', refresh='New URL', folder='Folder', remove='Remove', resume='Resume')
+
+
+WORDS['vi'].update(organize='Chia thư mục theo loại tệp', selected_count='Đã chọn {n} lượt tải',
+    selected_pause='Tạm dừng {n} lượt đã chọn? Lịch của các lượt bị dừng sẽ bị hủy.',
+    selected_resume='Tiếp tục {n} lượt đã chọn? Bỏ qua lượt cần URL, có lịch riêng hoặc cần tải lại.',
+    selected_hint='Dùng Tạm dừng hoặc Tiếp tục trên thanh công cụ để xử lý các lượt đã chọn.')
+WORDS['en'].update(organize='Group files into category folders', selected_count='{n} downloads selected',
+    selected_pause='Pause {n} selected downloads? Their schedules will be cancelled.',
+    selected_resume='Resume {n} selected downloads? Skip missing links, schedules and restarts.',
+    selected_hint='Use Pause or Resume on the toolbar to manage this selection.')
 
 
 def sort_value(row, column, translate):
@@ -273,7 +283,7 @@ class App:
         self.category_combo=ttk.Combobox(searchbar,state='readonly',width=15,values=[self.t('all_types')]+[self.t(k) for k in CATEGORIES]); self.category_combo.pack(side='right',padx=(6,0)); self.category_combo.current(self.category_values.index(self.category_filter)); self.category_combo.bind('<<ComboboxSelected>>',self.select_category)
 
         frame=ttk.Frame(table,style='Panel.TFrame'); self.table_frame=frame; frame.pack(fill='both',expand=True)
-        cols=('file','status','progress','size','speed','eta'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='browse',height=7)
+        cols=('file','status','progress','size','speed','eta'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='extended',height=7)
         for name,width,minw in zip(cols,[180,125,93,108,90,75],[105,96,83,100,75,70]):
             self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status') else 'e')
         scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
@@ -282,6 +292,9 @@ class App:
             self.tree.bind('<Button-2>', self.context_menu)
             self.tree.bind('<Control-Button-1>', self.context_menu)
         self.tree.bind('<Return>', lambda event: self.open_monitor())
+        self.tree.bind('<Control-a>', self.select_visible)
+        if sys.platform == 'darwin':
+            self.tree.bind('<Command-a>', self.select_visible)
         self.tree.bind('<Delete>', lambda event: self.buttons['remove'].invoke())
         self.tree.bind('<space>', self.toggle_transfer)
         self.tree.bind('<Double-Button-1>', self.double_click)
@@ -372,7 +385,8 @@ class App:
         row = self.tree.identify_row(event.y)
         if not row or row not in self.current:
             return 'break'
-        self.tree.selection_set(row)
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
         self.tree.focus(row)
         self.on_select()
         previous = getattr(self, 'row_menu', None)
@@ -380,9 +394,11 @@ class App:
             previous.destroy()
         menu = self.row_menu = tk.Menu(self.tree, tearoff=False)
         def execute(key):
-            if row == self.selected and row in self.current:
+            if row in self.tree.selection() and row in self.current:
                 self.buttons[key].invoke()
         for key in ('monitor', 'resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
+            if len(self.tree.selection()) > 1 and key not in ('pause','resume'):
+                continue
             if key in ('schedule', 'folder', 'remove'):
                 menu.add_separator()
             if key == 'folder':
@@ -506,17 +522,52 @@ class App:
             self.empty.pack_forget()
         elif not self.empty.winfo_manager():
             self.empty.pack(anchor='w', pady=6, before=self.table_frame)
-        if self.selected not in ids:
-            self.selected = None
-        elif self.tree.selection() != (self.selected,):
+        selected = self.tree.selection()
+        if self.selected in ids and self.selected not in selected:
             self.tree.selection_set(self.selected)
+        else:
+            self.selected = selected[0] if selected else None
         self.update_detail()
         for download_id, window in tuple(self.monitors.items()):
             window.render(self.current.get(download_id))
 
+    def select_visible(self, event=None):
+        self.tree.selection_set(*self.tree.get_children())
+        self.on_select()
+        return 'break'
+
+    def apply_selection(self, action):
+        ids = tuple(self.tree.selection())
+        if len(ids) < 2:
+            return False
+        if messagebox.askyesno('VietFetch', self.t('selected_'+action).format(n=len(ids)), parent=self.root):
+            def run():
+                result = self.engine.selected_action(ids, action)
+                labels = [('changed','group_changed'), ('skipped','group_skipped'),
+                          ('needs_link','group_links'), ('needs_review','group_review'),
+                          ('schedules_cancelled','group_cancelled')]
+                messagebox.showinfo('VietFetch', '\n'.join(
+                    f'{self.t(label)}: {result[key]}' for key, label in labels), parent=self.root)
+            self.action(run)
+        return True
+
     def on_select(self,event=None):
         sel=self.tree.selection(); self.selected=sel[0] if sel else None; self.update_detail()
     def update_detail(self):
+        selected = self.tree.selection()
+        if len(selected) > 1:
+            states = {self.current[key]['state'] for key in selected}
+            for key, button in self.buttons.items():
+                enabled = ((key == 'pause' and states.intersection(('queued','scheduled','retry_wait','probing','downloading')))
+                           or (key == 'resume' and 'paused' in states))
+                button.configure(state='normal' if enabled else 'disabled')
+            self.buttons['resume'].configure(text=self.t('resume'))
+            caption = self.t('selected_count').format(n=len(selected))
+            self.summary.configure(text=caption)
+            self.detail_name.configure(text=caption)
+            self.bar['value'] = 0
+            self.set_detail(self.t('selected_hint'))
+            return
         r=self.current.get(self.selected); st=r['state'] if r else None
         enabled={'monitor':r is not None, 'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
         label = {'error':'retry_action', 'needs_link':'resume'}.get(st, 'resume')
@@ -707,8 +758,10 @@ class App:
         try: fn(); self.refresh()
         except (DownloadError,OSError,ValueError) as e: messagebox.showerror('VietFetch',diagnostic(e, self.lang),parent=self.root)
     def pause(self):
+        if self.apply_selection("pause"): return
         if self.selected: self.action(lambda:self.engine.pause(self.selected))
     def resume(self, download_id=None, parent=None):
+        if download_id is None and self.apply_selection("resume"): return
         download_id = download_id or self.selected
         if download_id not in self.current:return
         r=self.current[download_id]
@@ -860,11 +913,31 @@ class App:
                 ttk.Button(f,text=self.t('browse'),command=browse).grid(row=i*2+1,column=1)
         f.columnconfigure(0,weight=1)
         error=ttk.Label(f,text=self.t('browser_confirm_hint') if initial_url else '',foreground=self.c['danger'],wraplength=600); error.grid(row=10,column=0,columnspan=2,sticky='w',pady=(8,0))
+        root = Path.home() / 'Downloads'
+        reserved = {row['target'].casefold() for row in self.current.values()}
+        automatic = [None]
+        def suggest(*args):
+            if vals['destination'].get() not in ('', automatic[0]):
+                return
+            try:
+                url = validate_url(vals['url'].get())
+                name = suggested_name(url)
+                path = available_path(category_dir(root, name), name, reserved)
+                automatic[0] = str(path)
+            except (DownloadError, ValueError, OSError):
+                automatic[0] = ''
+            vals['destination'].set(automatic[0])
+        vals['url'].trace_add('write', suggest)
+        suggest()
         def submit(start):
             try:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
                 if not dest: raise DownloadError('Destination is required.')
-                id=self.engine.add(url,dest,int(vals['connections'].get()),vals['checksum'].get(),int(vals['limit'].get())*1024,start=start)
+                connections, limit = int(vals['connections'].get()), int(vals['limit'].get())*1024
+                if dest == automatic[0]:
+                    root.mkdir(exist_ok=True)
+                    category_dir(root, suggested_name(url), create=True)
+                id=self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start)
                 self.selected=id; w.destroy(); self.clear_filters(); self.tree.see(id)
                 if start: self.open_monitor(id)
             except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
@@ -879,20 +952,29 @@ class App:
             path=filedialog.askdirectory(parent=w)
             if path:folder.set(path)
         ttk.Button(row,text=self.t('browse'),command=pick).pack(side='right',padx=(7,0))
+        organize = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text=self.t('organize'), variable=organize).pack(anchor='w', pady=4)
         preview=tk.Listbox(f,height=10,bg=self.c['panel'],fg=self.c['text']); preview.pack(fill='both',expand=True); error=ttk.Label(f,text='',wraplength=680); error.pack(anchor='w',pady=5)
         jobs=[]; snapshot=None
         def show():
             nonlocal snapshot,jobs
             try:
-                snapshot=(urls.get('1.0','end-1c'),folder.get()); jobs=preview_batch(*snapshot,[r['target'] for r in self.engine.list()]); preview.delete(0,'end')
-                for _,p in jobs:preview.insert('end',p.name)
+                snapshot=(urls.get('1.0','end-1c'),folder.get(),organize.get())
+                jobs=preview_batch(*snapshot[:2],[r['target'] for r in self.engine.list()], organized=snapshot[2])
+                preview.delete(0,'end')
+                for _,p in jobs:preview.insert('end',str(p.relative_to(Path(folder.get()).expanduser().resolve())))
                 error.config(text=f"{len(jobs)} {self.t('files')} · {folder.get()}"); confirm.configure(state='normal')
             except (DownloadError,OSError,ValueError) as e: jobs=[]; preview.delete(0,'end'); error.config(text=diagnostic(e, self.lang)); confirm.configure(state='disabled')
         def submit():
-            if snapshot!=(urls.get('1.0','end-1c'),folder.get()): show(); error.config(text=self.t('updated'));return
+            if snapshot!=(urls.get('1.0','end-1c'),folder.get(),organize.get()): show(); error.config(text=self.t('updated'));return
             added=0
             try:
-                for url,p in jobs:self.engine.add(url,p);added+=1
+                for url,p in jobs:
+                    if organize.get():
+                        if category_dir(folder.get(), suggested_name(url), create=True) != p.parent:
+                            raise DownloadError('Choose an existing destination folder.')
+                    self.engine.add(url,p)
+                    added+=1
             except (DownloadError,OSError,ValueError) as e:messagebox.showerror('VietFetch',self.t('added').format(count=added,total=len(jobs))+' '+diagnostic(e, self.lang),parent=w)
             w.destroy(); self.clear_filters()
         buttons=ttk.Frame(f);buttons.pack(fill='x',pady=(5,0));ttk.Button(buttons,text=self.t('preview'),command=show).pack(side='left');confirm=ttk.Button(buttons,text=self.t('confirm'),style='Primary.TButton',state='disabled',command=submit);confirm.pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)

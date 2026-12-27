@@ -4,6 +4,12 @@
 
 Đây là mã nguồn thử nghiệm (chưa phải extension đã ký hoặc phát hành store). Chrome/Edge/Brave dùng chung thư mục `browser/chromium` (Manifest V3); Firefox dùng `browser/firefox` (Manifest V2). Hệ điều hành Windows/macOS là mục tiêu, chưa được nghiệm thu trực tiếp. Các lệnh bên dưới là hướng dẫn cài thử thủ công, không yêu cầu admin và không thay đổi chính sách bảo mật trình duyệt/OS. Chỉ tải file bạn có quyền truy cập/lưu. Dùng profile thử nghiệm và tài nguyên không quan trọng.
 
+## Nhận diện liên kết trên tab hiện tại
+
+Tải lại tiện ích sau khi cập nhật và xem quyền mới `activeTab` (cùng `scripting` trên Chromium). Khi bạn mở tiện ích, VietFetch đọc tối đa 5.000 liên kết trong trang chính của tab hiện tại để gợi ý tối đa 100 URL HTTP(S) có thuộc tính tải xuống hoặc đuôi tệp thông dụng. Chọn một mục để điền URL, kiểm tra địa chỉ rồi nhấn **Kiểm tra trong VietFetch**. Chỉ URL bạn gửi được chuyển sang ứng dụng.
+
+Không tự chặn lượt tải của trình duyệt. Chọn liên kết trong tiện ích trước khi nhấp tải trên trang để tránh tải hai lần. Nếu trang bị hạn chế hoặc nút tải không có liên kết trực tiếp, hãy dán URL hợp lệ nếu có.
+
 ## 1. Mở ứng dụng desktop
 
 Từ thư mục giải nén, có Python 3.10+ cùng Tkinter: Windows chạy `run_windows.cmd` hoặc `py -3 -m vietfetch`; macOS chạy `python3 -m vietfetch`. Dùng thư mục dữ liệu mặc định (không truyền `--data-dir`) khi thử extension. Mở **Trình duyệt → Bật tiếp nhận → Đóng**. Mỗi lần mở app đều phải bật lại. Khi ứng dụng tắt, host không tự mở app và không giữ URL trên đĩa.
