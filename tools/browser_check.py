@@ -102,8 +102,13 @@ def run(kind, binary, tmp):
     chrome.downloads.search({id:delta.id}, rows => {
       const row = rows?.[0];
       if (!row?.url.startsWith(base+'/')) return;
-      const state = row.paused ? 'paused' : row.state;
-      report(row.url.slice(base.length+1)+'-'+state);
+      const key = row.url.slice(base.length+1);
+      const error = row.error || delta.error?.current || 'none';
+      report(key+'-'+row.state+'-'+(row.paused?'paused':'active')+'-'+error);
+      // Chromium may keep paused=true on terminal cancellation.
+      if (row.state === 'interrupted' && error === 'USER_CANCELED' &&
+          (!row.paused || !row.canResume)) report(key+'-cancelled');
+      if (row.state === 'complete') report(key+'-complete');
     });
   });
   chrome.runtime.onInstalled.addListener(() => {
@@ -150,9 +155,13 @@ def run(kind, binary, tmp):
                 item.decline()
         wait_for(lambda: target.is_file(),'Engine did not complete')
         assert target.read_bytes()==DATA
-        wait_for(lambda: '/result/accept-interrupted' in server.results,'Browser copy not cancelled')
+        wait_for(lambda: '/result/accept-cancelled' in server.results,'Browser copy not cancelled')
         wait_for(lambda: '/result/decline-complete' in server.results,'Browser did not resume')
         assert '/result/accept-complete' not in server.results
+        assert not (home/'Downloads'/'vietfetch-accept.bin').exists()
+        fallback = home/'Downloads'/'vietfetch-decline.bin'
+        wait_for(fallback.is_file,'Browser output missing',5)
+        assert fallback.read_bytes()==DATA
         assert len(engine.list())==1
         print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed')
     finally:
