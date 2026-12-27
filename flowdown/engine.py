@@ -322,6 +322,7 @@ class Engine:
         self.workers = {}
         self.stops = {}
         self.progress = {}
+        self.task_limiters = {}
         self.max_active = max(1, min(int(max_active), 3))
         settings = dict(self.db.execute('SELECT key,value FROM settings'))
         self.global_limiter = Limiter(settings['global_limit'])
@@ -439,14 +440,35 @@ class Engine:
             raise DownloadError('Could not save the update preference.') from None
 
     def set_queue(self, id, queue_name, priority):
-        queue_name = queue_name.strip()
-        if len(queue_name) > 40 or any(ord(c)<32 for c in queue_name): raise DownloadError('Queue name must be 40 characters or fewer, without control characters.')
-        if type(priority) is not int or priority not in (-1,0,1): raise DownloadError('Choose low, normal, or high priority.')
+        self.edit_queue([id], queue_name=queue_name, priority=priority)
+
+    def edit_queue(self, ids, *, queue_name=None, priority=None, speed_limit=None):
+        """Apply only supplied fields, with speed in bytes per second."""
+        if queue_name is not None:
+            queue_name = queue_name.strip()
+            if len(queue_name) > 40 or any(ord(c)<32 for c in queue_name):
+                raise DownloadError('Queue name must be 40 characters or fewer, without control characters.')
+        if priority is not None and (type(priority) is not int or priority not in (-1,0,1)):
+            raise DownloadError('Choose low, normal, or high priority.')
+        if speed_limit is not None and (type(speed_limit) is not int or not 0 <= speed_limit <= 2**40):
+            raise DownloadError('Speed limit must be between 0 and 1 TiB/s.')
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            self._get(id)
-            self._set(id,queue_name=queue_name,priority=priority)
-            self._dispatch()
+            keys = tuple(dict.fromkeys(ids))
+            for key in keys:
+                self._get(key)
+            now = time.time()
+            with self.db:
+                self.db.executemany("""UPDATE downloads SET queue_name=COALESCE(?,queue_name),
+                    priority=COALESCE(?,priority), speed_limit=COALESCE(?,speed_limit),
+                    updated=? WHERE id=?""",
+                    [(queue_name, priority, speed_limit, now, key) for key in keys])
+            if speed_limit is not None:
+                for key in keys:
+                    if key in self.task_limiters:
+                        self.task_limiters[key].set_rate(speed_limit)
+            if priority is not None or queue_name is not None:
+                self._dispatch()
 
     def group_action(self, queue_name, action):
         """Act on a snapshot of an exact group, never the filtered UI subset.
@@ -533,27 +555,54 @@ class Engine:
         with self.lock: return id in self.urls
 
     def schedule(self, id, start, end=None, new_url=None):
-        """Schedule an idle task once. Explicit user action required after restart."""
+        self.schedule_many([id], start, end, new_url=new_url)
+
+    def schedule_many(self, ids, start, end=None, *, gap_minutes=0, new_url=None):
+        """One common deadline, staggered earliest starts in the supplied order."""
+        keys = tuple(dict.fromkeys(ids))
+        if type(gap_minutes) is not int or not 0 <= gap_minutes <= 1440:
+            raise ValueError('Choose an interval from 0 to 1440 minutes.')
+        if new_url is not None and len(keys) != 1:
+            raise DownloadError('Re-enter the source URL before scheduling.')
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            row = self._get(id)
-            if id in self.workers or row['state'] not in ('paused','queued','scheduled','error','needs_link','retry_wait'):
-                raise DownloadError('Pause an unfinished task before scheduling it.')
-            validate_window(start,end,time.time())
-            url = validate_url(new_url) if new_url is not None else self.urls.get(id)
-            if not url: raise DownloadError('Re-enter the source URL before scheduling.')
-            self.urls[id] = url
-            self.retry_deadlines.pop(id,None)
-            self._set(id,state='scheduled',scheduled_at=start,stop_at=end,error=None,origin=public_url(url),retry_count=0,retry_at=None)
+            now = time.time()
+            updates = []
+            for index, key in enumerate(keys):
+                row = self._get(key)
+                if key in self.workers or row['state'] not in ('paused','queued','scheduled','error','needs_link','retry_wait'):
+                    raise DownloadError('Pause an unfinished task before scheduling it.')
+                when = start + index * gap_minutes * 60
+                validate_window(when, end, now)
+                url = validate_url(new_url) if new_url is not None else self.urls.get(key)
+                if not url: raise DownloadError('Re-enter the source URL before scheduling.')
+                updates.append((when, end, public_url(url), now, key))
+            with self.db:
+                self.db.executemany("""UPDATE downloads SET state='scheduled',scheduled_at=?,
+                    stop_at=?,origin=?,updated=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
+            if new_url is not None:
+                self.urls[keys[0]] = url
+            for key in keys:
+                self.retry_deadlines.pop(key, None)
 
     def cancel_schedule(self, id):
+        self.cancel_schedules([id])
+
+    def cancel_schedules(self, ids):
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            row=self._get(id)
-            if id in self.workers or row['state'] not in ('scheduled','queued','paused','needs_link','error','retry_wait') or row['scheduled_at'] is None:
-                raise DownloadError('No idle schedule to cancel.')
-            self.retry_deadlines.pop(id,None)
-            self._set(id,state='paused' if row['state'] in ('scheduled','queued','retry_wait') else row['state'],scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+            updates = []
+            for key in dict.fromkeys(ids):
+                row = self._get(key)
+                state = row['state']
+                if key in self.workers or state not in ('scheduled','queued','paused','needs_link','error','retry_wait') or row['scheduled_at'] is None:
+                    raise DownloadError('No idle schedule to cancel.')
+                updates.append(('paused' if state in ('scheduled','queued','retry_wait') else state, time.time(), key))
+            with self.db:
+                self.db.executemany("""UPDATE downloads SET state=?,updated=?,scheduled_at=NULL,
+                    stop_at=NULL,retry_at=NULL,retry_count=0 WHERE id=?""", updates)
+            for _, _, key in updates:
+                self.retry_deadlines.pop(key, None)
 
     def _schedule_loop(self):
         while not self._scheduler_stop.wait(.2):
@@ -719,6 +768,7 @@ class Engine:
             self._set(id,state='error',error='Unexpected engine error; partial data retained.')
         finally:
             with self.lock:
+                self.task_limiters.pop(id, None)
                 p = self.progress.pop(id,None)
                 if p and self._get(id)['state'] != 'completed': self._set(id,downloaded=int(p['downloaded']))
                 self.workers.pop(id,None); self.stops.pop(id,None)
@@ -743,7 +793,10 @@ class Engine:
         else: ranges = []
         if stop.is_set(): raise Paused()
         self._set(id,state='downloading',total=info.total,etag=info.etag,resource_key=info.identity,mode=mode,ranges=json.dumps(ranges),error=None,downloaded=0,publish_hash=None,publish_size=None)
-        started = time.monotonic(); limiter = Limiter(row['speed_limit']); counts = {}; hashes = {}; plock = threading.Lock()
+        # The user may have changed the limit while the probe was in flight.
+        with self.lock:
+            limiter = self.task_limiters[id] = Limiter(self._get(id)['speed_limit'])
+        started = time.monotonic(); counts = {}; hashes = {}; plock = threading.Lock()
         if mode == 'ranged':
             for a,b in ranges:
                 f = work/f'{a}-{b}.part'

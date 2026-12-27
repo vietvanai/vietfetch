@@ -142,9 +142,40 @@ WORDS['en'].update(organize='Group files into category folders', selected_count=
     selected_hint='Use Pause or Resume on the toolbar to manage this selection.')
 
 
+WORDS['vi'].update(queue_edit='Hàng đợi', queue_title='Hàng đợi và tốc độ', cap='Giới hạn',
+    speed_edit='Đổi giới hạn', group_col='Nhóm', scheduled_at='Giờ bắt đầu',
+    gap='Khoảng cách giữa các lượt (phút)', minutes='phút',
+    bulk_time='Theo thứ tự từ trên xuống. Giờ dừng áp dụng chung và phải sau lượt cuối. Lịch mới thay thế lịch cũ.',
+    keep_fields='Chỉ các mục được đánh dấu mới thay đổi. Giới hạn áp dụng riêng cho từng lượt, kể cả khi đang tải.',
+    selected_hint='Chọn Hàng đợi để đổi nhóm, ưu tiên hoặc tốc độ. Chọn Hẹn giờ để đặt lịch chung.',
+    missing_urls='Một số lượt thiếu URL. Hãy nhập lại URL cho từng lượt trước khi hẹn giờ chung.')
+WORDS['en'].update(queue_title='Queue and speed', cap='Limit', speed_edit='Edit limit', group_col='Group',
+    scheduled_at='Start time', gap='Minutes between starts', minutes='min',
+    bulk_time='Top to bottom. The shared stop time must follow the last start. Existing schedules will be replaced.',
+    keep_fields='Only checked fields change. The limit applies separately to each download, including active transfers.',
+    selected_hint='Choose Queue to change groups, priorities or limits. Choose Schedule for a shared window.',
+    missing_urls='Some URLs are missing. Re-enter them individually before scheduling these downloads.')
+
+
+def default_order(rows, view):
+    if view == 'queued':
+        return sorted(rows, key=lambda r: (r['state'] == 'retry_wait', -r['priority'], r['created'], r['id']))
+    if view == 'scheduled':
+        return sorted(rows, key=lambda r: (r['scheduled_at'], -r['priority'], r['created'], r['id']))
+    return rows
+
+
 def sort_value(row, column, translate):
     total, done = row['total'], row['downloaded']
     speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
+    if column == 'priority':
+        return row['priority']
+    if column == 'scheduled_at':
+        return row['scheduled_at']
+    if column == 'cap':
+        return row['speed_limit'] or None
+    if column == 'group_col':
+        return row['queue_name'].casefold() or None
     if column == 'file':
         return row['name'].casefold()
     if column == 'status':
@@ -283,9 +314,9 @@ class App:
         self.category_combo=ttk.Combobox(searchbar,state='readonly',width=15,values=[self.t('all_types')]+[self.t(k) for k in CATEGORIES]); self.category_combo.pack(side='right',padx=(6,0)); self.category_combo.current(self.category_values.index(self.category_filter)); self.category_combo.bind('<<ComboboxSelected>>',self.select_category)
 
         frame=ttk.Frame(table,style='Panel.TFrame'); self.table_frame=frame; frame.pack(fill='both',expand=True)
-        cols=('file','status','progress','size','speed','eta'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='extended',height=7)
-        for name,width,minw in zip(cols,[180,125,93,108,90,75],[105,96,83,100,75,70]):
-            self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status') else 'e')
+        cols=('file','status','progress','size','speed','eta','priority','group_col','cap','scheduled_at'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='extended',height=7)
+        for name,width,minw in zip(cols,[180,125,93,108,90,75,115,120,120,210],[105,96,83,100,75,70,90,85,95,170]):
+            self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status','group_col') else 'e')
         scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
         self.tree.bind('<Button-3>', self.context_menu)
         if sys.platform == 'darwin':
@@ -298,6 +329,7 @@ class App:
         self.tree.bind('<Delete>', lambda event: self.buttons['remove'].invoke())
         self.tree.bind('<space>', self.toggle_transfer)
         self.tree.bind('<Double-Button-1>', self.double_click)
+        self.column_view = None
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
         self.empty=ttk.Label(table,text=self.t('empty'),style='Muted.TLabel',wraplength=450); self.empty.pack(anchor='w',pady=10)
@@ -397,7 +429,7 @@ class App:
             if row in self.tree.selection() and row in self.current:
                 self.buttons[key].invoke()
         for key in ('monitor', 'resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
-            if len(self.tree.selection()) > 1 and key not in ('pause','resume'):
+            if len(self.tree.selection()) > 1 and key not in ('pause','resume','queue_edit','schedule'):
                 continue
             if key in ('schedule', 'folder', 'remove'):
                 menu.add_separator()
@@ -450,7 +482,9 @@ class App:
 
     def state_matches(self,key,st):
         return key=='all' or (key=='active' and st in ACTIVE and st!='queued') or (key=='attention' and st in ('error','needs_link')) or (key=='queued' and st=='retry_wait') or st==key
-    def set_filter(self,key): self.filter=key; self.refresh()
+    def set_filter(self,key):
+        self.filter = key
+        self.refresh()
     def toggle_theme(self):
         self.theme = 'dark' if self.theme == 'light' else 'light'
         self._apply_appearance(theme=self.theme)
@@ -488,7 +522,20 @@ class App:
             button.configure(text=f'{self.t(key)}  {count}', style='Nav.Primary.TButton' if key == self.filter else 'Nav.TButton')
         search = self.search.get().casefold()
         visible = [row for row in rows if self.matches(row, search)]
-        visible = sorted_downloads(visible, self.sort_column, self.descending, self.status)
+        if self.column_view != self.filter:
+            self.column_view = self.filter
+            if self.filter == 'queued':
+                columns = ('file','priority','group_col','status','cap','progress','size','speed','eta','scheduled_at')
+            elif self.filter == 'scheduled':
+                columns = ('file','scheduled_at','priority','group_col','cap','progress','size','status','speed','eta')
+            else:
+                columns = self.tree['columns']
+            self.tree.configure(displaycolumns=columns)
+            self.tree.xview_moveto(0)
+            self.sort_column, self.descending = None, False
+            for key in columns:
+                self.tree.heading(key, text=self.t(key))
+        visible = sorted_downloads(visible, self.sort_column, self.descending, self.status) if self.sort_column else default_order(visible, self.filter)
         speed = sum(r.get('speed', 0) for r in rows if r['state'] == 'downloading')
         self.footer.config(text=f"{len(visible)}/{len(rows)} {self.t('files')}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
         self.empty.configure(text=self.t('empty_filter' if rows else 'empty'))
@@ -509,6 +556,10 @@ class App:
                 row['name'], self.status(row['state']), pct, human(total),
                 human(speed) + '/s' if speed else '—',
                 eta((total - n) / speed) if speed and total is not None else '—',
+                self.t(('low','normal','high')[row['priority']+1]),
+                row['queue_name'] or self.t('ungrouped'),
+                human(row['speed_limit'])+'/s' if row['speed_limit'] else self.t('unlimited'),
+                format_time(row['scheduled_at']) or '—',
             )
             displayed[download_id] = values
             if download_id not in self.rendered_rows:
@@ -559,7 +610,9 @@ class App:
             states = {self.current[key]['state'] for key in selected}
             for key, button in self.buttons.items():
                 enabled = ((key == 'pause' and states.intersection(('queued','scheduled','retry_wait','probing','downloading')))
-                           or (key == 'resume' and 'paused' in states))
+                           or (key == 'resume' and 'paused' in states)
+                           or key == 'queue_edit'
+                           or (key == 'schedule' and states <= {'paused','queued','scheduled','error','needs_link','retry_wait'}))
                 button.configure(state='normal' if enabled else 'disabled')
             self.buttons['resume'].configure(text=self.t('resume'))
             caption = self.t('selected_count').format(n=len(selected))
@@ -579,6 +632,7 @@ class App:
         verify=(('SHA-256 khớp' if r['expected_hash'] else 'Đã tính SHA-256; chưa có mã đối chiếu') if self.lang=='vi' else ('SHA-256 matched' if r['expected_hash'] else 'SHA-256 calculated; no trusted reference')) if st=='completed' else '—'
         window = (f"\n\n{self.t('schedule_window')}\n{format_time(r['scheduled_at'])}\n→ {format_time(r['stop_at']) or '—'}" if r['scheduled_at'] is not None else '')
         queue=f"\n\n{self.t('queue_name')}\n{r['queue_name'] or self.t('ungrouped')}\n{self.t('priority')}: {self.t({-1:'low',0:'normal',1:'high'}[r['priority']])}"
+        queue += f"\n{self.t('cap')}: " + (human(r['speed_limit'])+'/s' if r['speed_limit'] else self.t('unlimited'))
         retry=f"\n\n{self.t('retries')}: {r['retry_count']}" + (f"\n{self.t('retry_next')}\n{format_time(r['retry_at'])}" if r['retry_at'] is not None else '')
         self.set_detail(f"{self.t('status')}\n{self.status(st)}\n\n{self.t('category')}: {self.t(category_for(r['name']))}{window}{queue}{retry}\n\n{self.t('progress')}\n{human(n)} / {human(total)}\n\n{self.t('destination')}\n{r['target']}\n\n{self.t('source')}\n{r['origin']}\n\n{self.t('mode')}\n{self.t(r['mode']) if r['mode'] else '—'} · {r['connections']}\n\n{self.t('verify')}\n{verify}\n\n{self.t('reason')}\n{diagnostic(r['error'], self.lang)}\n\n{self.t('hash')}\n{r['actual_hash'] or '—'}")
     def set_detail(self,text):
@@ -823,54 +877,126 @@ class App:
             try:self.engine.configure(int(cap.get())*1024,int(attempts.get()));w.destroy();self.refresh()
             except (ValueError,DownloadError) as e:error.config(text=diagnostic(e, self.lang))
         ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
-    def queue_dialog(self):
-        if self.closing or not self.selected:return
-        id=self.selected; r=self.current[id]
-        w=self.dialog(self.t('queue_edit'),530,325); w.minsize(500,315)
-        f=ttk.Frame(w,padding=20);f.pack(fill='both',expand=True)
-        ttk.Label(f,text=r['name'],wraplength=445,style='Muted.TLabel').pack(anchor='w',pady=(0,8))
-        group=tk.StringVar(value=r['queue_name']);ttk.Label(f,text=self.t('queue_name')).pack(anchor='w');ttk.Entry(f,textvariable=group).pack(fill='x',pady=(3,10))
-        ttk.Label(f,text=self.t('priority')).pack(anchor='w');priority=ttk.Combobox(f,values=[self.t('low'),self.t('normal'),self.t('high')],state='readonly');priority.current(r['priority']+1);priority.pack(fill='x',pady=(3,8))
-        ttk.Label(f,text=self.t('queue_hint'),wraplength=445,style='Muted.TLabel').pack(anchor='w')
-        buttons=ttk.Frame(f);buttons.pack(side='bottom',fill='x',pady=(5,0))
-        error=ttk.Label(f,text='',wraplength=445,foreground=self.c['danger']);error.pack(anchor='w',pady=4)
+    def queue_dialog(self, download_id=None):
+        ids = (download_id,) if download_id else self.tree.selection()
+        if self.closing or not ids: return
+        rows = [self.current[key] for key in ids]
+        many = len(rows) > 1
+        w = self.dialog(self.t('queue_title'), 570, 480)
+        w.minsize(530,460)
+        f = ttk.Frame(w,padding=18)
+        f.pack(fill='both',expand=True)
+        title = self.t('selected_count').format(n=len(ids)) if many else rows[0]['name']
+        ttk.Label(f,text=title,width=1,font=('TkDefaultFont',11,'bold')).pack(fill='x')
+        ttk.Label(f,text=self.t('keep_fields' if many else 'queue_hint'),wraplength=475,
+                  style='Muted.TLabel').pack(anchor='w',pady=(6,10))
+        choices = [self.t(key) for key in ('low','normal','high')]
+        group = ttk.Combobox(f,values=sorted({r['queue_name'] for r in self.current.values() if r['queue_name']}))
+        group.set(rows[0]['queue_name'] if not many else '')
+        priority = ttk.Combobox(f,values=choices,state='readonly')
+        priority.current(rows[0]['priority']+1 if not many else 1)
+        limit = ttk.Combobox(f,values=('0','128','256','512','1024','2048','5120'))
+        limit.set(str(rows[0]['speed_limit']//1024) if not many else '0')
+        flags = {}
+        for key, widget in [('queue_name',group),('priority',priority),('limit',limit)]:
+            flag = flags[key] = tk.BooleanVar(value=not many)
+            if many:
+                mode = 'readonly' if widget is priority else 'normal'
+                widget.configure(state='disabled')
+                def toggle(field=widget, enabled=flag, state=mode):
+                    field.configure(state=state if enabled.get() else 'disabled')
+                ttk.Checkbutton(f,text=self.t(key),variable=flag,command=toggle).pack(anchor='w')
+            else:
+                ttk.Label(f,text=self.t(key)).pack(anchor='w')
+            widget.pack(fill='x',pady=(3,10))
+        error = ttk.Label(f,foreground=self.c['danger'],wraplength=470)
+        error.pack(anchor='w')
         def submit():
-            try:self.engine.set_queue(id,group.get(),priority.current()-1);w.destroy();self.refresh()
-            except (ValueError,DownloadError) as e:error.config(text=diagnostic(e, self.lang))
-        ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right');ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+            try:
+                if not any(v.get() for v in flags.values()):
+                    error.configure(text=self.t('keep_fields'))
+                    return
+                self.engine.edit_queue(ids, queue_name=group.get() if flags['queue_name'].get() else None,
+                    priority=priority.current()-1 if flags['priority'].get() else None,
+                    speed_limit=int(limit.get())*1024 if flags['limit'].get() else None)
+                w.destroy()
+                self.refresh()
+            except (DownloadError,ValueError,OSError) as exc:
+                error.configure(text=diagnostic(exc,self.lang))
+        buttons = ttk.Frame(f)
+        buttons.pack(side='bottom',fill='x')
+        ttk.Button(buttons,text=self.t('save'),style='Primary.TButton',command=submit).pack(side='right')
+        ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
+
     def schedule_dialog(self):
         if not self.selected or self.closing: return
-        id=self.selected; r=self.current[id]
+        selected = set(self.tree.selection())
+        ids = tuple(key for key in self.tree.get_children() if key in selected)
+        if not ids: return
+        many = len(ids) > 1
+        id = ids[0]
+        r = self.current[id]
         needs_url=not self.engine.has_source(id)
-        single_warning=r['mode']=='single' and r['downloaded']
-        height=430 + (85 if needs_url else 0) + (55 if single_warning else 0)
+        single_warning=any(self.current[k]['mode']=='single' and self.current[k]['downloaded'] for k in ids)
+        if many: needs_url=False
+        height=485 + (80 if needs_url else 0) + (45 if single_warning else 0) + (120 if many else 0)
         w=self.dialog(self.t('schedule_title'),660,height); w.minsize(640,height)
         f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
-        ttk.Label(f,text=r['name'],font=('TkDefaultFont',12,'bold'),wraplength=570).pack(anchor='w',pady=(0,8))
+        title=self.t('selected_count').format(n=len(ids)) if many else r['name']
+        ttk.Label(f,text=title,width=1,font=('TkDefaultFont',12,'bold')).pack(fill='x',pady=(0,8))
         ttk.Label(f,text=self.t('schedule_hint'),wraplength=570).pack(anchor='w',pady=(0,8))
         ttk.Label(f,text=f"{self.t('schedule_tz')}: {datetime.now().astimezone().strftime('%Z %z')}",style='Muted.TLabel').pack(anchor='w')
         vals={}
         for key,value in [('schedule_start',format_time(r['scheduled_at']) or suggested_start()),('schedule_stop',format_time(r['stop_at']))]:
             ttk.Label(f,text=self.t(key)).pack(anchor='w',pady=(8,2)); vals[key]=tk.StringVar(value=value); ttk.Entry(f,textvariable=vals[key]).pack(fill='x')
+        presets=ttk.Frame(f)
+        presets.pack(fill='x',pady=5)
+        for minutes in (5,15,30,60):
+            ttk.Button(presets,text=f"+{minutes} {self.t('minutes')}",
+                       command=lambda m=minutes: vals['schedule_start'].set(format_time(time.time()+60*m))).pack(side='left',padx=2)
+        gap = tk.StringVar(value='0')
+        if many:
+            row=ttk.Frame(f)
+            row.pack(fill='x',pady=4)
+            ttk.Label(row,text=self.t('gap')).pack(side='left')
+            ttk.Spinbox(row,from_=0,to=1440,textvariable=gap,width=6).pack(side='left',padx=8)
+            ttk.Label(f,text=self.t('bulk_time'),wraplength=570,style='Muted.TLabel').pack(anchor='w')
+            last = ttk.Label(f)
+            last.pack(anchor='w',pady=(4,0))
+            def preview_last(*args):
+                try:
+                    minutes = int(gap.get())
+                    if not 0 <= minutes <= 1440: raise ValueError()
+                    when = parse_time(vals['schedule_start'].get()) + (len(ids)-1)*minutes*60
+                    last.configure(text=f"#{len(ids)}   ·   {format_time(when)}")
+                except (ValueError, OverflowError, OSError):
+                    last.configure(text='—')
+            gap.trace_add('write', preview_last)
+            vals['schedule_start'].trace_add('write', preview_last)
+            preview_last()
         if needs_url:
             ttk.Label(f,text=self.t('schedule_link'),wraplength=570).pack(anchor='w',pady=(8,2)); vals['url']=tk.StringVar(); ttk.Entry(f,textvariable=vals['url']).pack(fill='x')
-        if r['mode']=='single' and r['downloaded']:
+        if single_warning:
             ttk.Label(f,text=self.t('single_note'),style='Muted.TLabel',wraplength=570).pack(anchor='w',pady=(5,0))
         ttk.Label(f,text=self.t('schedule_verifying'),style='Muted.TLabel',wraplength=570).pack(anchor='w',pady=8)
         error=ttk.Label(f,text='',foreground=self.c['danger'],wraplength=570); error.pack(anchor='w')
         def submit():
             try:
                 start=parse_time(vals['schedule_start'].get()); stop_text=vals['schedule_stop'].get().strip(); end=parse_time(stop_text) if stop_text else None
-                self.engine.schedule(id,start,end,vals['url'].get() if needs_url else None)
+                if many and any(not self.engine.has_source(key) for key in ids):
+                    error.configure(text=self.t('missing_urls'))
+                    return
+                self.engine.schedule_many(ids,start,end,gap_minutes=int(gap.get()),
+                                          new_url=vals['url'].get() if needs_url else None)
                 w.destroy(); self.filter='scheduled'; self.refresh()
             except (DownloadError,ValueError,OSError,OverflowError) as e: error.config(text=diagnostic(e, self.lang))
         buttons=ttk.Frame(f); buttons.pack(side='bottom',fill='x',pady=(6,0))
         ttk.Button(buttons,text=self.t('schedule_save'),style='Primary.TButton',command=submit).pack(side='right')
         ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='right',padx=8)
-        if r['scheduled_at'] is not None:
+        if all(self.current[key]['scheduled_at'] is not None for key in ids):
             def cancel_schedule():
                 try:
-                    self.engine.cancel_schedule(id); w.destroy(); self.clear_filters()
+                    self.engine.cancel_schedules(ids); w.destroy(); self.clear_filters()
                 except (DownloadError,OSError,ValueError) as e: error.config(text=diagnostic(e, self.lang))
             ttk.Button(buttons,text=self.t('schedule_cancel'),command=cancel_schedule).pack(side='left')
 

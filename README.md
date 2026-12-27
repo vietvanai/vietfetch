@@ -168,3 +168,11 @@ Mỗi cửa sổ theo dõi một lượt tải, kể cả khi bạn lọc danh s
 Giữ Ctrl (⌘ trên macOS) hoặc Shift khi chọn nhiều dòng. Ctrl+A (⌘A) trong bảng chọn các dòng đang hiển thị. Dùng **Tạm dừng** hoặc **Tiếp tục** để xử lý các dòng đã chọn sau khi xác nhận. Các thao tác riêng lẻ như xóa bị vô hiệu hóa khi chọn nhiều dòng.
 
 VietFetch gợi ý thư mục con theo phần mở rộng trong Downloads. Bạn có thể sửa nơi lưu trước khi tải. Khi tải hàng loạt, chọn thư mục gốc rồi xem trước đường dẫn. Bỏ chọn **Chia thư mục theo loại tệp** nếu muốn lưu chung. Thư mục con chỉ được tạo khi xác nhận.
+
+### Lập lịch, giới hạn tốc độ và quản lý hàng đợi
+
+- Chọn một hoặc nhiều dòng rồi mở **Hẹn giờ**. Các mốc +5, +15, +30, +60 phút tính từ lúc bấm. Khi chọn nhiều dòng, VietFetch lấy thứ tự hiển thị từ trên xuống. Khoảng cách 0–1.440 phút áp dụng giữa hai lượt liên tiếp. Ví dụ, ba lượt bắt đầu từ 20 giờ với khoảng cách 10 phút sẽ đủ điều kiện chạy lúc 20 giờ, 20 giờ 10 và 20 giờ 20. Giờ dừng chung phải sau thời điểm cuối. Hàng đợi và giới hạn máy chủ vẫn có thể làm lượt tải bắt đầu muộn hơn.
+- Lịch chạy một lần khi ứng dụng mở. Sau khi khởi động lại, cần xác nhận lại URL và lịch. Nếu một dòng thiếu nguồn hoặc thời gian không hợp lệ, cả đợt giữ nguyên lịch cũ. Để hủy nhiều lịch, chọn các dòng đã hẹn giờ rồi chọn **Hẹn giờ → Hủy lịch**.
+- Mở **Hàng đợi** để chỉnh nhóm, ưu tiên hoặc tốc độ. Khi chọn nhiều dòng, đánh dấu những mục muốn sửa. Mức 512 KiB/s áp dụng riêng cho mỗi lượt được chọn. Nhập 0 để bỏ giới hạn riêng. Giới hạn tổng vẫn áp dụng. Tốc độ được điều tiết trước khi ghi dữ liệu, có thể khác lưu lượng tức thời trên mạng.
+- Từ cửa sổ tiến trình, chọn **Đổi giới hạn** để cập nhật khi đang tải. Tốc độ trung bình hiển thị có thể thay đổi chậm hơn mức giới hạn vừa đặt.
+- **Đang chờ** xếp theo ưu tiên rồi đến thứ tự tạo, các lượt chờ thử lại ở cuối. **Đã hẹn giờ** xếp theo thời gian bắt đầu. Nhấp tiêu đề cột ba lần để trở về thứ tự mặc định.

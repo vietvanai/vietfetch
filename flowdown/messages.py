@@ -85,6 +85,7 @@ VI = {'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL 
  'VietFetch is closing.': 'VietFetch đang đóng.'}
 
 VI.update({
+    'Choose an interval from 0 to 1440 minutes.': 'Chọn khoảng cách từ 0 đến 1.440 phút.',
     'Re-enter the source URL to resume safely.': 'Nhập lại URL nguồn để tiếp tục tải an toàn.',
     'Automatic retry disabled or retry budget reduced.': 'Đã tắt hoặc giảm số lần thử lại tự động.',
     'Scheduled window ended before transfer started.': 'Đã hết giờ trước khi lượt tải bắt đầu.',

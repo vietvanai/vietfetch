@@ -53,6 +53,8 @@ class TransferWindow(tk.Toplevel):
         ttk.Button(controls, text=app.t('close'), command=self.destroy).pack(side='right')
         self.action = ttk.Button(controls, style='Primary.TButton', command=self.run_action)
         self.action.pack(side='left')
+        ttk.Button(controls, text=app.t('speed_edit'),
+                   command=lambda: app.queue_dialog(self.download_id)).pack(side='left', padx=6)
         self.hint = ttk.Label(body, style='Muted.TLabel', wraplength=485, justify='left')
         self.hint.pack(side='bottom', fill='x', pady=(8, 0))
         self.caption = ttk.Label(body)
@@ -81,7 +83,7 @@ class TransferWindow(tk.Toplevel):
             self.destroy()
             return
         signature = tuple(row.get(k) for k in ('state', 'name', 'mode', 'total', 'downloaded',
-                                                'speed', 'segments', 'error'))
+                                                'speed', 'segments', 'error', 'speed_limit'))
         if signature == self.last_render:
             return
         self.last_render = signature
@@ -93,7 +95,8 @@ class TransferWindow(tk.Toplevel):
         label = self.app.status(state)
         if pct is not None:
             label += f'   ·   {pct:.1f}%'
-        self.status.configure(text=label)
+        cap = self.human(row['speed_limit']) + '/s' if row['speed_limit'] else t('unlimited')
+        self.status.configure(text=f"{label}   ·   {t('cap')}: {cap}")
         self.bar['value'] = pct or 0
         values = (self.human(n) + ' / ' + self.human(total),
                   self.human(rate) + '/s' if rate else '—',
