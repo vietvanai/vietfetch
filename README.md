@@ -156,3 +156,9 @@ See [GitHub release setup](docs/GITHUB_RELEASE_SETUP.md) for the local Git bundl
 - Trong **Thêm URL**, nút **Dán URL** chỉ đọc bộ nhớ tạm khi bạn nhấn. Chọn **Tải ngay** hoặc **Tải sau**.
 - Chọn **Tất cả nhóm → Thao tác tất cả** để dừng hoặc tiếp tục trên toàn thư viện, bao gồm lượt bị ẩn. Dừng sẽ hủy lịch của các lượt bị dừng. Tiếp tục bỏ qua các lượt cần URL mới, cần tải lại từ đầu hoặc cần xem xét lỗi.
 - Tiện ích Chromium và Firefox dùng tiếng Việt. Ứng dụng vẫn hỗ trợ chuyển sang tiếng Anh. Bản phát triển này chưa đổi số phiên bản phát hành.
+
+### Theo dõi từng lượt tải
+
+Thanh công cụ phía trên danh sách có tám thao tác. Chọn một dòng và nhấn **Tiến trình** hoặc Enter để mở cửa sổ theo dõi riêng. Nhấp đúp lượt chưa hoàn tất cũng mở cửa sổ này. Khi thêm một URL bằng **Tải ngay**, cửa sổ tự mở. Tải hàng loạt không tự mở nhiều cửa sổ.
+
+Mỗi cửa sổ theo dõi một lượt tải, kể cả khi bạn lọc danh sách hoặc chọn tệp khác. Đóng cửa sổ tiến trình không dừng tải. Khi đang tải, biểu đồ hiển thị lượng dữ liệu đã nhận của từng đoạn, không phải số kết nối mạng đang mở. Tốc độ là trung bình của lần truyền hiện tại. Nếu máy chủ không cung cấp kích thước, VietFetch hiển thị số byte đã nhận và để trống tỷ lệ cùng thời gian còn lại.

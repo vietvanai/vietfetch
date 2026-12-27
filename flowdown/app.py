@@ -15,6 +15,8 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from . import __version__
 from .messages import diagnostic
+from .toolbar import build_toolbar
+from .transfer_view import TransferWindow
 from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
@@ -122,6 +124,14 @@ WORDS['en'].update(
 )
 
 
+WORDS['vi'].update(monitor='Tiến trình', segments='Tiến độ từng đoạn', average_speed='Tốc độ trung bình',
+                   monitor_hint='Đóng cửa sổ này không làm dừng lượt tải.', await_data='Đang chờ dữ liệu…',
+                   queue_edit='Nhóm tải', refresh='Đổi URL', folder='Thư mục', remove='Xóa bản ghi')
+WORDS['en'].update(monitor='Progress', segments='Segment progress', average_speed='Average speed',
+                   monitor_hint='Closing this window does not stop the download.', await_data='Waiting for data…',
+                   queue_edit='Queue', refresh='New URL', folder='Folder', remove='Remove', resume='Resume')
+
+
 def sort_value(row, column, translate):
     total, done = row['total'], row['downloaded']
     speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
@@ -184,6 +194,8 @@ class App:
     def t(self,key): return WORDS[self.lang].get(key,key)
     def status(self,state): return self.t('probe' if state=='probing' else state)
     def build(self):
+        opened = tuple(getattr(self, 'monitors', {}))
+        self.monitors = {}
         for child in self.root.winfo_children(): child.destroy()
         c=self.c=PALETTES[self.theme]; self.root.configure(bg=c['bg'])
         s=ttk.Style(self.root); s.theme_use('clam')
@@ -194,6 +206,7 @@ class App:
         s.map('TButton',background=[('active',c['selected']),('disabled',c['bg'])],foreground=[('disabled',c['muted'])])
         s.configure('Primary.TButton',background=c['primary'],foreground=c['on'],bordercolor=c['primary'],lightcolor=c['primary'],darkcolor=c['primary'],font=('TkDefaultFont',10,'bold'))
         s.map('Primary.TButton',background=[('active',c['primary'])],foreground=[('active',c['on']),('disabled',c['muted'])])
+        s.configure('Tool.TButton', padding=(2,6), width=1, font=('TkDefaultFont', 9))
         s.configure('Nav.TButton',padding=(8,5)); s.configure('Nav.Primary.TButton',padding=(8,5))
         s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['text'],rowheight=38,borderwidth=0)
         s.configure('Treeview.Heading',background=c['side'],foreground=c['text'],font=('TkDefaultFont',10,'bold'),padding=8)
@@ -242,6 +255,7 @@ class App:
         ttk.Button(top,text=self.t('batch'),command=self.batch_dialog).pack(side='right',padx=7)
         self.browser_button=ttk.Button(top,text=self.t('browser'),command=self.browser_dialog); self.browser_button.pack(side='right')
         self.summary=ttk.Label(main,text='',style='Muted.TLabel'); self.summary.pack(anchor='w',pady=(8,18))
+        build_toolbar(self, main)
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
         table=ttk.Frame(body); table.pack(side='left',fill='both',expand=True)
         searchbar=ttk.Frame(table); searchbar.pack(fill='x',pady=(0,10)); ttk.Label(searchbar,text=self.t('search'),style='Muted.TLabel').pack(side='left',padx=(0,10)); entry=ttk.Entry(searchbar,textvariable=self.search); entry.pack(side='left',fill='x',expand=True); entry.bind('<KeyRelease>',lambda e:self.refresh())
@@ -267,19 +281,13 @@ class App:
         if sys.platform == 'darwin':
             self.tree.bind('<Button-2>', self.context_menu)
             self.tree.bind('<Control-Button-1>', self.context_menu)
+        self.tree.bind('<Return>', lambda event: self.open_monitor())
         self.tree.bind('<Delete>', lambda event: self.buttons['remove'].invoke())
         self.tree.bind('<space>', self.toggle_transfer)
         self.tree.bind('<Double-Button-1>', self.double_click)
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
         self.empty=ttk.Label(table,text=self.t('empty'),style='Muted.TLabel',wraplength=450); self.empty.pack(anchor='w',pady=10)
-        actions=ttk.Frame(table); actions.pack(side='bottom',fill='x',pady=(6,0),before=frame)
-        self.buttons={}
-        for key,fn in [('pause',self.pause),('resume',self.resume),('refresh',self.refresh_link),('schedule',self.schedule_dialog),('folder',self.show_folder),('remove',self.remove)]:
-            b=ttk.Button(actions,text=self.t(key),command=fn); b.grid(row=len(self.buttons)//3,column=len(self.buttons)%3,sticky='ew',padx=(0,4),pady=(0,4)); self.buttons[key]=b
-        self.buttons['queue_edit']=ttk.Button(actions,text=self.t('queue_edit'),command=self.queue_dialog)
-        self.buttons['queue_edit'].grid(row=2,column=0,columnspan=3,sticky='ew',pady=(0,4))
-        for i in range(3): actions.columnconfigure(i,weight=1)
         detail=ttk.Frame(body,style='Panel.TFrame',padding=16,width=255); detail.pack(side='right',fill='y',padx=(12,0),before=table); detail.pack_propagate(False); self.detail_panel=detail
         ttk.Label(detail,text=self.t('details'),style='Panel.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,18))
         self.detail_name=ttk.Label(detail,text=self.t('none'),style='Panel.TLabel',font=('TkDefaultFont',12,'bold'),wraplength=218); self.detail_name.pack(anchor='w')
@@ -291,6 +299,28 @@ class App:
         if not self.show_details:
             detail.pack_forget()
         self.refresh()
+
+        for download_id in opened:
+            self.open_monitor(download_id)
+
+    def open_monitor(self, download_id=None):
+        download_id = download_id or self.selected
+        if self.closing or download_id not in self.current:
+            return
+        window = self.monitors.get(download_id)
+        if window is None or not window.winfo_exists():
+            window = TransferWindow(self, download_id, human, eta)
+            self.monitors[download_id] = window
+            def forget(event):
+                if event.widget is window and self.monitors.get(download_id) is window:
+                    self.monitors.pop(download_id, None)
+            window.bind('<Destroy>', forget, add='+')
+        window.deiconify()
+        window.lift()
+
+    def modal_open(self):
+        return any(isinstance(w, tk.Toplevel) and not isinstance(w, TransferWindow)
+                   for w in self.root.winfo_children())
 
     def toggle_details(self):
         self.show_details = not self.show_details
@@ -334,8 +364,8 @@ class App:
         if row and row == self.selected and self.tree.identify_region(event.x, event.y) == 'cell':
             if self.current[row]['state'] == 'completed':
                 self.show_folder()
-            elif not self.show_details:
-                self.toggle_details()
+            else:
+                self.open_monitor(row)
             return 'break'
 
     def context_menu(self, event):
@@ -352,7 +382,7 @@ class App:
         def execute(key):
             if row == self.selected and row in self.current:
                 self.buttons[key].invoke()
-        for key in ('resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
+        for key in ('monitor', 'resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
             if key in ('schedule', 'folder', 'remove'):
                 menu.add_separator()
             if key == 'folder':
@@ -481,11 +511,14 @@ class App:
         elif self.tree.selection() != (self.selected,):
             self.tree.selection_set(self.selected)
         self.update_detail()
+        for download_id, window in tuple(self.monitors.items()):
+            window.render(self.current.get(download_id))
+
     def on_select(self,event=None):
         sel=self.tree.selection(); self.selected=sel[0] if sel else None; self.update_detail()
     def update_detail(self):
         r=self.current.get(self.selected); st=r['state'] if r else None
-        enabled={'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
+        enabled={'monitor':r is not None, 'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
         label = {'error':'retry_action', 'needs_link':'resume'}.get(st, 'resume')
         self.buttons['resume'].configure(text=self.t(label))
         if st == 'needs_link': enabled['resume'] = False
@@ -534,7 +567,7 @@ class App:
         threading.Thread(target=fetch, name='VietFetchUpdateCheck', daemon=True).start()
 
     def _poll_updates(self):
-        if self.root.state() == 'withdrawn' or any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children()):
+        if self.root.state() == 'withdrawn' or self.modal_open():
             return
         try:
             ok, release = self.update_queue.get_nowait()
@@ -664,7 +697,7 @@ class App:
         self._poll_updates()
         if self.root.state() != 'withdrawn':
             self.refresh()
-        if self.bridge and not any(isinstance(w,tk.Toplevel) for w in self.root.winfo_children()):
+        if self.bridge and not self.modal_open():
             url=self.bridge.take()
             if url is not None:
                 self.root.deiconify(); self.root.lift(); self.add_dialog(initial_url=url)
@@ -675,20 +708,22 @@ class App:
         except (DownloadError,OSError,ValueError) as e: messagebox.showerror('VietFetch',diagnostic(e, self.lang),parent=self.root)
     def pause(self):
         if self.selected: self.action(lambda:self.engine.pause(self.selected))
-    def resume(self):
-        if not self.selected:return
-        r=self.current[self.selected]
-        if r['state']=='needs_link': self.refresh_link(); return
-        if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=self.root):return
-        if r['mode']=='single' and r['downloaded'] and not messagebox.askyesno('VietFetch',self.t('single_note'),parent=self.root):return
-        self.action(lambda:self.engine.resume(self.selected))
-    def refresh_link(self):
-        if not self.selected:return
-        r=self.current[self.selected]
-        if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=self.root):return
+    def resume(self, download_id=None, parent=None):
+        download_id = download_id or self.selected
+        if download_id not in self.current:return
+        r=self.current[download_id]
+        if r['state']=='needs_link': self.refresh_link(download_id, parent); return
+        if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=parent or self.root):return
+        if r['mode']=='single' and r['downloaded'] and not messagebox.askyesno('VietFetch',self.t('single_note'),parent=parent or self.root):return
+        self.action(lambda:self.engine.resume(download_id))
+    def refresh_link(self, download_id=None, parent=None):
+        download_id = download_id or self.selected
+        if download_id not in self.current:return
+        r=self.current[download_id]
+        if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=parent or self.root):return
         prompt=self.t('link_note') + ('\n\n'+self.t('single_note') if r['mode']=='single' and r['downloaded'] else '')
-        url=simpledialog.askstring('VietFetch',prompt,parent=self.root)
-        if url: self.action(lambda:self.engine.resume(self.selected,url))
+        url=simpledialog.askstring('VietFetch',prompt,parent=parent or self.root)
+        if url: self.action(lambda:self.engine.resume(download_id,url))
     def _stop_bridge(self):
         if self.bridge is not None:
             bridge,self.bridge=self.bridge,None
@@ -788,9 +823,10 @@ class App:
 
     def remove(self):
         if self.selected and messagebox.askyesno('VietFetch',self.t('remove_note'),parent=self.root): self.action(lambda:self.engine.remove(self.selected))
-    def show_folder(self):
-        if not self.selected:return
-        path=Path(self.current[self.selected]['target']).parent
+    def show_folder(self, download_id=None):
+        download_id = download_id or self.selected
+        if download_id not in self.current:return
+        path=Path(self.current[download_id]['target']).parent
         def open_dir():
             if sys.platform=='win32': os.startfile(str(path))
             else: subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(path)])
@@ -830,6 +866,7 @@ class App:
                 if not dest: raise DownloadError('Destination is required.')
                 id=self.engine.add(url,dest,int(vals['connections'].get()),vals['checksum'].get(),int(vals['limit'].get())*1024,start=start)
                 self.selected=id; w.destroy(); self.clear_filters(); self.tree.see(id)
+                if start: self.open_monitor(id)
             except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
         buttons=ttk.Frame(f); buttons.grid(row=11,column=0,columnspan=2,sticky='e',pady=12)
         ttk.Button(buttons,text=self.t('cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)

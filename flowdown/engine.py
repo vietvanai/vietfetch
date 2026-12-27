@@ -675,10 +675,10 @@ class Engine:
             self.db.execute('DELETE FROM downloads WHERE id=?',(id,)); self.db.commit()
             self.urls.pop(id,None); self.progress.pop(id,None); self.retry_deadlines.pop(id,None)
 
-    def _update_progress(self, id, downloaded, total, started, initial):
+    def _update_progress(self, id, downloaded, total, started, initial, segments=()):
         with self.lock:
             elapsed = max(time.monotonic()-started, 0.1)
-            self.progress[id] = {'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
+            self.progress[id] = {'segments': segments, 'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
 
     def _run(self, id, url, stop):
         row = self._get(id); work = self._workdir(row)
@@ -744,7 +744,12 @@ class Engine:
             initial = sum(counts.values())
             # Reserve for remaining segments and full merged file.
             require_space(target.parent, 2*info.total-initial)
-            self._update_progress(id,initial,info.total,started,initial)
+            def report_segments():
+                # Called before workers start, or while holding plock.
+                snapshot = tuple((counts[a], b-a+1) for a,b in ranges)
+                self._update_progress(id, sum(counts.values()), info.total, started, initial, snapshot)
+
+            report_segments()
             abort = threading.Event()
             def transfer_segment(a,b):
                 f = work/f'{a}-{b}.part'; n = counts[a]; digest = hashes[a]; committed = n
@@ -769,7 +774,7 @@ class Engine:
                                     checkpoint(f,out,n,digest); committed = n
                                 with plock:
                                     counts[a] = n
-                                    self._update_progress(id,sum(counts.values()),info.total,started,initial)
+                                    report_segments()
                             if read_http(r,1):
                                 # Preserve only the previously committed prefix.
                                 out.truncate(committed); out.flush(); os.fsync(out.fileno())

@@ -1,0 +1,134 @@
+"""Live transfer window. A window follows one ID independently of table filters."""
+import tkinter as tk
+from tkinter import ttk
+
+from .messages import diagnostic
+
+
+def percent(done, total, complete=False):
+    if complete:
+        return 100
+    if not total:
+        return None
+    return max(0, min(100, 100 * done / total))
+
+
+def parts_for(row):
+    if row['state'] not in ('downloading', 'verifying'):
+        return ()
+    if row['mode'] == 'single':
+        return ((row['downloaded'], row['total']),)
+    return row.get('segments', ())
+
+
+class TransferWindow(tk.Toplevel):
+    def __init__(self, app, download_id, human, eta):
+        super().__init__(app.root)
+        self.app, self.download_id = app, download_id
+        self.human, self.eta = human, eta
+        self.transient(app.root)
+        self.title('VietFetch · ' + app.t('monitor'))
+        self.configure(bg=app.c['bg'])
+        self.minsize(540, 500)
+        self.geometry('620x560')
+        body = ttk.Frame(self, padding=20)
+        body.pack(fill='both', expand=True)
+        self.name = ttk.Label(body, font=('TkDefaultFont', 13, 'bold'), width=1)
+        self.name.pack(fill='x')
+        self.status = ttk.Label(body, style='Muted.TLabel')
+        self.status.pack(anchor='w', pady=(6, 12))
+        self.bar = ttk.Progressbar(body, maximum=100)
+        self.bar.pack(fill='x')
+        metrics = ttk.Frame(body)
+        metrics.pack(fill='x', pady=14)
+        self.metrics = []
+        for index, key in enumerate(('progress', 'average_speed', 'eta')):
+            metrics.columnconfigure(index, weight=1, uniform='metrics')
+            ttk.Label(metrics, text=app.t(key), style='Muted.TLabel').grid(row=0, column=index, sticky='w')
+            label = ttk.Label(metrics, font=('TkDefaultFont', 10, 'bold'))
+            label.grid(row=1, column=index, sticky='w', pady=4)
+            self.metrics.append(label)
+        controls = ttk.Frame(body)
+        controls.pack(side='bottom', fill='x', pady=(12, 0))
+        ttk.Button(controls, text=app.t('close'), command=self.destroy).pack(side='right')
+        self.action = ttk.Button(controls, style='Primary.TButton', command=self.run_action)
+        self.action.pack(side='left')
+        self.hint = ttk.Label(body, style='Muted.TLabel', wraplength=485, justify='left')
+        self.hint.pack(side='bottom', fill='x', pady=(8, 0))
+        self.caption = ttk.Label(body)
+        self.caption.pack(anchor='w', pady=(0, 6))
+        self.chart = tk.Canvas(body, bg=app.c['panel'], highlightthickness=0, height=160)
+        self.chart.pack(fill='both', expand=True)
+        self.parts = ()
+        self.last_render = None
+        self.chart.bind('<Configure>', self.draw)
+        self.render(app.current[download_id])
+
+    def run_action(self):
+        row = self.app.current.get(self.download_id)
+        if not row or self.app.closing:
+            return
+        state = row['state']
+        if state in ('downloading', 'queued', 'probing'):
+            self.app.action(lambda: self.app.engine.pause(self.download_id))
+        elif state in ('paused', 'needs_link', 'error', 'scheduled', 'retry_wait'):
+            self.app.resume(self.download_id, self)
+        elif state == 'completed':
+            self.app.show_folder(self.download_id)
+
+    def render(self, row):
+        if row is None:
+            self.destroy()
+            return
+        signature = tuple(row.get(k) for k in ('state', 'name', 'mode', 'total', 'downloaded',
+                                                'speed', 'segments', 'error'))
+        if signature == self.last_render:
+            return
+        self.last_render = signature
+        t, state = self.app.t, row['state']
+        n, total = row['downloaded'], row['total']
+        pct = percent(n, total, state == 'completed')
+        rate = row.get('speed', 0) if state == 'downloading' else 0
+        self.name.configure(text=row['name'])
+        label = self.app.status(state)
+        if pct is not None:
+            label += f'   ·   {pct:.1f}%'
+        self.status.configure(text=label)
+        self.bar['value'] = pct or 0
+        values = (self.human(n) + ' / ' + self.human(total),
+                  self.human(rate) + '/s' if rate else '—',
+                  self.eta((total - n) / rate) if rate and total is not None else '—')
+        for widget, value in zip(self.metrics, values):
+            widget.configure(text=value)
+        key = {'completed':'folder', 'error':'retry_action', 'needs_link':'refresh',
+               'paused':'resume', 'scheduled':'resume', 'retry_wait':'resume'}.get(state, 'pause')
+        self.action.configure(text=t(key), state='disabled' if state in ('pausing', 'verifying') else 'normal')
+        self.hint.configure(text=diagnostic(row['error'], self.app.lang) if row['error'] else t('monitor_hint'))
+        self.parts = parts_for(row)
+        self.caption.configure(text=t('segments') + (f' ({len(self.parts)})' if self.parts else ''))
+        self.fallback = self.app.status(state) if state != 'downloading' else t('await_data')
+        self.draw()
+
+    def draw(self, event=None):
+        canvas, colors = self.chart, self.app.c
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        canvas.delete('all')
+        if not self.parts:
+            canvas.create_text(w/2, h/2, text=self.fallback, fill=colors['muted'])
+            return
+        columns = 2 if len(self.parts) > 8 else 1
+        rows = (len(self.parts) + columns - 1) // columns
+        step = min(34, h / rows)
+        for i, (done, size) in enumerate(self.parts):
+            col, line = divmod(i, rows)
+            x, y = col * w / columns + 12, (line + .5) * step
+            end = (col + 1) * w / columns - 12
+            pct = percent(done, size)
+            canvas.create_text(x, y, text=f'{i+1:02}', anchor='w', fill=colors['muted'])
+            left, right = x + 26, end - 78
+            canvas.create_rectangle(left, y-4, right, y+4, fill=colors['line'], outline='')
+            if pct:
+                canvas.create_rectangle(left, y-4, left+(right-left)*pct/100, y+4,
+                                        fill=colors['primary'], outline='')
+            canvas.create_text(end, y, anchor='e', fill=colors['text'],
+                               text=f'{pct:.1f}%' if pct is not None else self.human(done))
