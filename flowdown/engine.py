@@ -403,6 +403,29 @@ class Engine:
                     self.retry_deadlines.pop(row['id'],None)
                     self._set(row['id'],state='error',retry_at=None,error='Automatic retry disabled or retry budget reduced.')
 
+    def appearance(self):
+        with self.lock:
+            values = dict(self.db.execute(
+                "SELECT key,value FROM settings WHERE key IN ('ui_english','ui_dark')"))
+        return ('en' if values.get('ui_english') == 1 else 'vi',
+                'dark' if values.get('ui_dark') == 1 else 'light')
+
+    def save_appearance(self, *, lang=None, theme=None):
+        changes = []
+        if lang is not None:
+            if lang not in ('vi', 'en'):
+                raise ValueError('Invalid language')
+            changes.append(('ui_english', int(lang == 'en')))
+        if theme is not None:
+            if theme not in ('light', 'dark'):
+                raise ValueError('Invalid theme')
+            changes.append(('ui_dark', int(theme == 'dark')))
+        try:
+            with self.lock, self.db:
+                self.db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)", changes)
+        except sqlite3.Error:
+            raise DownloadError('Could not save appearance settings.') from None
+
     def automatic_update_check(self):
         with self.lock:
             row = self.db.execute("SELECT value FROM settings WHERE key='auto_check_updates'").fetchone()
