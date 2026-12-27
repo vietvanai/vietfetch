@@ -36,13 +36,13 @@ python3 -m vietfetch --data-dir ./test-library --lang en --theme dark
 
 **Xóa bản ghi** xóa metadata và phần tải dở của VietFetch, sau khi xác nhận. Không xóa file đã hoàn tất. Không có chức năng chạy tự động file tải xuống. Để tránh ghép nhầm nội dung, khi URL hiệu lực thay đổi, bản này chỉ cho phép giữ phân đoạn nếu đã cung cấp SHA-256 tin cậy từ đầu, đồng thời các validator khác vẫn khớp.
 
-## Hẹn giờ tải (mới trong 0.3)
+## Hẹn giờ tải
 
-1. Thêm URL với **Chỉ thêm** để không tải ngay. Chọn lượt tải và nhấn **Hẹn giờ**.
+1. Thêm URL với **Tải sau** để không tải ngay. Chọn lượt tải và nhấn **Hẹn giờ**.
 2. Nhập thời gian bắt đầu và thời gian dừng tùy chọn. Dùng định dạng `YYYY-MM-DD HH:MM+07:00` (Việt Nam), hoặc giữ offset hệ thống được điền sẵn. Mốc dừng phải sau mốc bắt đầu. Thời gian được lưu theo epoch và hiển thị theo múi giờ hệ thống.
 3. Nhấn **Lưu lịch**. Mục **Đã hẹn giờ** hiển thị các lượt chưa đến giờ; cửa sổ chi tiết hiển thị khung giờ. Khi đến giờ, lượt tải đi qua các giới hạn hàng đợi hiện có. Nếu hết giờ khi còn chờ, không khởi chạy lượt đó.
 4. Khi đến mốc dừng trong lúc tải, engine tạm dừng hợp tác, giữ phần checkpoint đã xác minh. Mạng bị treo có thể làm thời điểm dừng trễ (timeout socket 15 giây, không phải hard deadline). Nếu đã bắt đầu xác minh cuối, cho phép xác minh hoàn tất. Với server không hỗ trợ range tin cậy, lần tải tiếp theo vẫn phải bắt đầu từ đầu.
-5. Có thể **Hủy lịch** trong hộp thoại (kể cả lịch cũ sau khởi động lại), hoặc **Tiếp tục / Thử lại** để bỏ lịch và tải ngay. Không có tự động shutdown/sleep/wake máy.
+5. Có thể **Hủy lịch** trong hộp thoại (kể cả lịch cũ sau khởi động lại), hoặc **Tiếp tục / Thử lại** để bỏ lịch và tải ngay. VietFetch không tự đánh thức máy đang ngủ.
 6. VietFetch phải đang chạy. Sau khi đóng app, lịch chưa chạy được giữ trong SQLite nhưng chuyển sang **Cần nhập URL**; nhập URL và xác nhận khung giờ mới để kích hoạt. Không lưu URL có token vào DB. Không tự chạy các lịch bị lỡ. Lịch của lượt đang tải khi app được đóng có thể được xóa khi lượt chuyển sang tạm dừng; checkpoint được giữ.
 
 ## Smart Download (v0.5)
@@ -137,7 +137,7 @@ python -m vietfetch --smoke-test ./new-smoke-report.json
 - Bản tham chiếu Python/Tkinter được chọn vì môi trường triển khai chưa có Rust/Cargo. Mục tiêu sản phẩm cuối vẫn là Tauri 2 + Rust + React như đặc tả v0.1, cần port engine và tái chạy bộ kiểm thử tương đương.
 - **Ứng dụng → Kiểm tra bản cập nhật** kiểm tra các bản phát hành của VietFetch trên GitHub. Có thể bật kiểm tra khi mở ứng dụng. Khi có phiên bản mới, VietFetch hỏi trước khi mở trang phát hành.
 - Trên Windows/macOS, chọn một lượt tải rồi mở **Ứng dụng → URL đã lưu bảo mật** để lưu URL hiện tại trong Credential Manager hoặc Keychain. Có thể dùng URL đã lưu để tải tiếp sau khi mở lại ứng dụng, hoặc xóa URL khỏi kho. VietFetch chỉ đọc URL đã lưu khi bạn chọn tải tiếp bằng URL đó.
-- Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích v0.6 chuyển URL chủ động; chưa chặn trình tải mặc định của trình duyệt. Scheduler một lần và nhóm/ưu tiên đã hoạt động, chưa có lịch lặp hoặc lịch theo nhóm; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, cooldown qua restart còn pending.
+- Chỉ URL HTTP(S) trực tiếp, không cookie, OAuth, proxy tùy chỉnh, media/torrent. Tiện ích v0.6 chuyển URL chủ động; chưa chặn trình tải mặc định của trình duyệt. Có thể hẹn giờ một lần, hằng ngày hoặc hằng tuần cho các dòng đã chọn; thao tác hàng loạt theo nhóm đã có từ 0.7. Retry/backoff và giới hạn tổng dữ liệu ghi đã triển khai; giới hạn mạng cấp hệ điều hành, cooldown qua restart còn pending.
 - URL đầy đủ không ghi vào SQLite; origin rút gọn, hash của URL hiệu lực và ETag được lưu để đối chiếu. Không dùng đây như kho thông tin bí mật, vì metadata, tên file và đường dẫn vẫn lưu cục bộ. Sau restart phải nhập URL lại.
 - Dữ liệu phân đoạn lưu gần file đích trong thư mục ẩn `.flowdown-ID`; ghép file cần gần gấp đôi dung lượng. Tạo file đích bằng hard link no-clobber trên cùng filesystem; filesystem không hỗ trợ hard link (một số FAT/exFAT/network volume) bị từ chối thay vì ghi đè. Không phải giải pháp phát hành cuối.
 - Không có SHA-256 từ nguồn tin cậy thì digest tự tính không chứng minh tính xác thực nguồn. Trường hợp response không khai báo độ dài, thành công dựa trên kết thúc HTTP hợp lệ, không phải xác minh độ dài độc lập.
@@ -172,7 +172,24 @@ VietFetch gợi ý thư mục con theo phần mở rộng trong Downloads. Bạn
 ### Lập lịch, giới hạn tốc độ và quản lý hàng đợi
 
 - Chọn một hoặc nhiều dòng rồi mở **Hẹn giờ**. Các mốc +5, +15, +30, +60 phút tính từ lúc bấm. Khi chọn nhiều dòng, VietFetch lấy thứ tự hiển thị từ trên xuống. Khoảng cách 0–1.440 phút áp dụng giữa hai lượt liên tiếp. Ví dụ, ba lượt bắt đầu từ 20 giờ với khoảng cách 10 phút sẽ đủ điều kiện chạy lúc 20 giờ, 20 giờ 10 và 20 giờ 20. Giờ dừng chung phải sau thời điểm cuối. Hàng đợi và giới hạn máy chủ vẫn có thể làm lượt tải bắt đầu muộn hơn.
-- Lịch chạy một lần khi ứng dụng mở. Sau khi khởi động lại, cần xác nhận lại URL và lịch. Nếu một dòng thiếu nguồn hoặc thời gian không hợp lệ, cả đợt giữ nguyên lịch cũ. Để hủy nhiều lịch, chọn các dòng đã hẹn giờ rồi chọn **Hẹn giờ → Hủy lịch**.
+- Lịch chỉ chạy khi ứng dụng mở. Sau khi khởi động lại, cần xác nhận lại URL và lịch. Nếu một dòng thiếu nguồn hoặc thời gian không hợp lệ, cả đợt giữ nguyên lịch cũ. Để hủy nhiều lịch, chọn các dòng đã hẹn giờ rồi chọn **Hẹn giờ → Hủy lịch**.
 - Mở **Hàng đợi** để chỉnh nhóm, ưu tiên hoặc tốc độ. Khi chọn nhiều dòng, đánh dấu những mục muốn sửa. Mức 512 KiB/s áp dụng riêng cho mỗi lượt được chọn. Nhập 0 để bỏ giới hạn riêng. Giới hạn tổng vẫn áp dụng. Tốc độ được điều tiết trước khi ghi dữ liệu, có thể khác lưu lượng tức thời trên mạng.
 - Từ cửa sổ tiến trình, chọn **Đổi giới hạn** để cập nhật khi đang tải. Tốc độ trung bình hiển thị có thể thay đổi chậm hơn mức giới hạn vừa đặt.
 - **Đang chờ** xếp theo ưu tiên rồi đến thứ tự tạo, các lượt chờ thử lại ở cuối. **Đã hẹn giờ** xếp theo thời gian bắt đầu. Nhấp tiêu đề cột ba lần để trở về thứ tự mặc định.
+
+### Tải lặp hằng ngày hoặc hằng tuần
+
+Trong **Hẹn giờ → Lặp lại**, chọn **Một lần**, **Hằng ngày** hoặc **Hằng tuần**. Ngày bắt đầu xác định thứ trong tuần. Khoảng lặp cố định là 24 giờ hoặc 7 × 24 giờ. Tại nơi chuyển giờ mùa hè, giờ địa phương có thể thay đổi. Giờ dừng tùy chọn phải nằm trong cùng chu kỳ.
+
+- Khi tải thành công, VietFetch giữ tệp cũ và tạo lịch cho bản tiếp theo trong cùng thư mục, ví dụ `BaoCao-20270105-080000.pdf`. Các bản tích lũy cho đến khi bạn dọn dẹp. Kiểm tra dung lượng trống định kỳ.
+- Kỳ sau giữ URL trong bộ nhớ phiên, tên nhóm, mức ưu tiên, giới hạn, số kết nối và mã SHA-256 đã nhập. Với nguồn thay đổi nội dung, mã cũ có thể không khớp. Khi đó VietFetch dừng để bạn kiểm tra.
+- Khi hết khung giờ mà tệp chưa xong, kỳ sau tiếp tục lượt đó nếu máy chủ hỗ trợ. VietFetch bỏ qua các kỳ đã lỡ. Nếu URL hết hạn hoặc có lỗi cần xử lý, mở lại **Hẹn giờ** để xác nhận nguồn và lịch.
+- Để dừng chuỗi, chọn lượt tiếp theo trong **Đã hẹn giờ → Hẹn giờ → Hủy lịch**. Tạm dừng thủ công cũng hủy lịch. Sau khi mở lại ứng dụng, xác nhận lại URL và thời điểm bắt đầu.
+
+### Tắt máy khi tải xong
+
+Nhấn **Tắt máy khi tải xong** ở đầu danh sách và xác nhận số lượt. Tùy chọn mặc định tắt, áp dụng một lần cho toàn bộ lượt chưa hoàn tất trong phiên hiện tại, kể cả dòng bị lọc. Không bật được khi có lịch lặp, lượt tạm dừng, thiếu URL hoặc lỗi. Lượt hẹn giờ một lần vẫn được tính.
+
+Khi tất cả lượt đã hoàn tất và các luồng tải đã kết thúc, VietFetch hiện cửa sổ đếm ngược 60 giây. Hãy lưu công việc trong ứng dụng khác. Nhấn **Hủy tắt máy**, Esc hoặc đóng cửa sổ đếm ngược để hủy. Thêm lượt mới, xóa lượt trong danh sách chờ, tạm dừng, phát sinh lỗi cần xử lý hoặc thoát VietFetch cũng hủy yêu cầu. Nếu hộp thoại khác đang mở, bộ đếm chờ đến khi bạn đóng hộp thoại đó.
+
+Ứng dụng gửi yêu cầu tắt máy cho hệ điều hành sau đếm ngược, không tự nâng quyền. Windows, macOS hoặc Linux dùng systemd có thể yêu cầu cấp quyền hoặc từ chối. Sau khi yêu cầu đã gửi, VietFetch không thể thu hồi.

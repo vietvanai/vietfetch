@@ -15,6 +15,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from . import __version__
 from .messages import diagnostic
+from .power import FinishPlan, request_shutdown
 from .toolbar import build_toolbar
 from .transfer_view import TransferWindow
 from .tray import Tray
@@ -40,8 +41,8 @@ WORDS['en'].update({'settings':'Download settings','global_limit':'Global limit 
 WORDS['vi'].update({'browser':'Trình duyệt','browser_review':'Xác nhận URL từ trình duyệt','browser_hint':'Chỉ bật trong phiên hiện tại. Cài tiện ích và đăng ký chương trình kết nối theo hướng dẫn trong README. URL được chuyển qua kết nối cục bộ; không thu thập cookie hoặc mật khẩu. Mọi lượt tải phải được xác nhận trong VietFetch.','browser_on':'Đang bật • Chờ URL được gửi chủ động','browser_off':'Đang tắt','browser_enable':'Bật tiếp nhận','browser_disable':'Tắt tiếp nhận','browser_failed':'Không thể mở kết nối cục bộ.','browser_confirm_hint':'URL từ trình duyệt. Hãy kiểm tra nguồn và chọn nơi lưu trước khi xác nhận.'})
 WORDS['en'].update({'browser':'Browser','browser_review':'Review browser link','browser_hint':'Enable for this session only. Install the extension and register its native host using the README. Links travel over local IPC; no cookies or passwords are collected. Confirm each download in VietFetch.','browser_on':'Enabled • Waiting for links you send','browser_off':'Disabled','browser_enable':'Enable handoff','browser_disable':'Disable handoff','browser_failed':'Could not open local connection.','browser_confirm_hint':'Link from browser. Check the source and choose a destination before confirming.'})
 
-WORDS['vi'].update({'category':'Loại tệp','all_types':'Mọi loại tệp','documents':'Tài liệu','images':'Hình ảnh','video':'Video','audio':'Âm thanh','archives':'Tệp nén','applications':'Ứng dụng','other':'Khác','group_action':'Thao tác nhóm','group_pause':'Dừng cả nhóm','group_resume':'Tiếp tục nhóm','group_scope':'Áp dụng toàn bộ nhóm đã chọn, kể cả tệp đang bị ẩn bởi bộ lọc. Dừng nhóm sẽ hủy lịch một lần của các tệp bị dừng. Tiếp tục chỉ áp dụng tệp tạm dừng có URL hợp lệ trong phiên, không có lịch riêng; bỏ qua lỗi, tệp cần URL hoặc tệp tải đơn cần tải lại.','group_confirm':'Thực hiện thao tác trên nhóm này?','group_changed':'Đã gửi lệnh','group_skipped':'Bỏ qua','group_links':'Cần URL','group_review':'Cần xem lại','group_cancelled':'Lịch đã hủy','group_total':'Tổng số tệp'})
-WORDS['en'].update({'category':'File type','all_types':'All file types','documents':'Documents','images':'Images','video':'Video','audio':'Audio','archives':'Archives','applications':'Applications','other':'Other','group_action':'Group actions','group_pause':'Pause group','group_resume':'Resume group','group_scope':'Applies to the entire selected group, including filtered-out files. Pausing cancels one-time schedules for affected files. Resume only starts paused files with a known session URL and no pending schedule; skips errors, missing URLs and single-mode partial restarts.','group_confirm':'Apply this action to the entire group?','group_changed':'Commands issued','group_skipped':'Skipped','group_links':'Need URL','group_review':'Need review','group_cancelled':'Schedules cancelled','group_total':'Total files'})
+WORDS['vi'].update({'category':'Loại tệp','all_types':'Mọi loại tệp','documents':'Tài liệu','images':'Hình ảnh','video':'Video','audio':'Âm thanh','archives':'Tệp nén','applications':'Ứng dụng','other':'Khác','group_action':'Thao tác nhóm','group_pause':'Dừng cả nhóm','group_resume':'Tiếp tục nhóm','group_scope':'Áp dụng toàn bộ nhóm đã chọn, kể cả tệp đang bị ẩn bởi bộ lọc. Dừng nhóm sẽ hủy lịch của các tệp bị dừng. Tiếp tục chỉ áp dụng tệp tạm dừng có URL hợp lệ trong phiên, không có lịch riêng; bỏ qua lỗi, tệp cần URL hoặc tệp tải đơn cần tải lại.','group_confirm':'Thực hiện thao tác trên nhóm này?','group_changed':'Đã gửi lệnh','group_skipped':'Bỏ qua','group_links':'Cần URL','group_review':'Cần xem lại','group_cancelled':'Lịch đã hủy','group_total':'Tổng số tệp'})
+WORDS['en'].update({'category':'File type','all_types':'All file types','documents':'Documents','images':'Images','video':'Video','audio':'Audio','archives':'Archives','applications':'Applications','other':'Other','group_action':'Group actions','group_pause':'Pause group','group_resume':'Resume group','group_scope':'Applies to the entire selected group, including filtered-out files. Pausing cancels schedules for affected files. Resume only starts paused files with a known session URL and no pending schedule; skips errors, missing URLs and single-mode partial restarts.','group_confirm':'Apply this action to the entire group?','group_changed':'Commands issued','group_skipped':'Skipped','group_links':'Need URL','group_review':'Need review','group_cancelled':'Schedules cancelled','group_total':'Total files'})
 
 WORDS['vi'].update({
     'app_menu': 'Ứng dụng', 'tray_hide': 'Thu vào khay hệ thống',
@@ -157,6 +158,30 @@ WORDS['en'].update(queue_title='Queue and speed', cap='Limit', speed_edit='Edit 
     missing_urls='Some URLs are missing. Re-enter them individually before scheduling these downloads.')
 
 
+WORDS['vi'].update(
+    once='Một lần', daily='Hằng ngày', weekly='Hằng tuần', repeat='Lặp lại',
+    schedule_hint='Giữ VietFetch mở. Sau khi khởi động lại, cần xác nhận lại URL và lịch. Mỗi kỳ tải xong sẽ lên lịch bản mới có dấu thời gian.',
+    power='Tắt máy khi tải xong', disarm='Hủy tắt máy', power_title='Tắt máy sau khi tải',
+    power_ask='Tắt máy sau khi hoàn tất {n} lượt tải trong phiên này? VietFetch sẽ đếm ngược 60 giây. Hãy lưu công việc trong các ứng dụng khác.',
+    power_block='Cần ít nhất một lượt tải chưa xong. Hãy xử lý các lượt lỗi, tạm dừng, thiếu URL và lịch lặp trước khi bật.',
+    power_cancel='Đã hủy tắt máy vì hàng đợi thay đổi hoặc có lượt chưa hoàn tất đúng điều kiện.',
+    power_timer='Đã tải xong. Máy sẽ tắt sau {n} giây. Hãy lưu công việc của bạn.',
+    power_fail='Không thể yêu cầu hệ điều hành tắt máy. Hãy kiểm tra quyền hệ thống.')
+WORDS['en'].update(
+    once='Once', daily='Daily', weekly='Weekly', repeat='Repeat',
+    schedule_hint='Keep VietFetch open. Confirm the URL and schedule again after restart. Each successful repeat schedules a new timestamped copy.',
+    power='Shut down when done', disarm='Cancel shutdown', power_title='Shutdown after downloads',
+    power_ask='Shut down after {n} downloads finish this session? A 60-second countdown will appear. Save work in other apps.',
+    power_block='Start a finite queue first. Resolve paused, failed, missing-link and recurring downloads before enabling shutdown.',
+    power_cancel='Shutdown cancelled because the queue changed or a download is no longer eligible.',
+    power_timer='Downloads complete. Shutting down in {n} seconds. Save your work.',
+    power_fail='Could not request shutdown. Check system permissions.')
+
+
+def repeat_key(days):
+    return {1:'daily',7:'weekly'}.get(days,'once')
+
+
 def default_order(rows, view):
     if view == 'queued':
         return sorted(rows, key=lambda r: (r['state'] == 'retry_wait', -r['priority'], r['created'], r['id']))
@@ -208,6 +233,8 @@ def sorted_downloads(rows, column, descending, translate):
 class App:
     def __init__(self,root,engine,lang='vi',theme='light'):
         self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
+        self.finish_plan = None
+        self.power_window = None
         self.sort_column = None
         self.descending = False
         self.show_details = True
@@ -295,7 +322,12 @@ class App:
         ttk.Button(top,text='+ '+self.t('new'),style='Primary.TButton',command=self.add_dialog).pack(side='right')
         ttk.Button(top,text=self.t('batch'),command=self.batch_dialog).pack(side='right',padx=7)
         self.browser_button=ttk.Button(top,text=self.t('browser'),command=self.browser_dialog); self.browser_button.pack(side='right')
-        self.summary=ttk.Label(main,text='',style='Muted.TLabel'); self.summary.pack(anchor='w',pady=(8,18))
+        summary_row = ttk.Frame(main)
+        summary_row.pack(fill='x',pady=(4,8))
+        self.power_button = ttk.Button(summary_row, text=self.t('disarm' if self.finish_plan else 'power'),
+                                       command=self.toggle_shutdown,style='Nav.TButton')
+        self.power_button.pack(side='right')
+        self.summary=ttk.Label(summary_row,text='',style='Muted.TLabel'); self.summary.pack(side='left')
         build_toolbar(self, main)
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
         table=ttk.Frame(body); table.pack(side='left',fill='both',expand=True)
@@ -559,7 +591,8 @@ class App:
                 self.t(('low','normal','high')[row['priority']+1]),
                 row['queue_name'] or self.t('ungrouped'),
                 human(row['speed_limit'])+'/s' if row['speed_limit'] else self.t('unlimited'),
-                format_time(row['scheduled_at']) or '—',
+                (self.t(repeat_key(row['repeat_days']))+' · ' if row['repeat_days'] else '') +
+                (format_time(row['scheduled_at']) or '—'),
             )
             displayed[download_id] = values
             if download_id not in self.rendered_rows:
@@ -631,6 +664,8 @@ class App:
         self.detail_name.config(text=r['name']); total=r['total']; n=r['downloaded']; self.bar['value']=100 if st=='completed' else min(100,n*100/total) if total else 0
         verify=(('SHA-256 khớp' if r['expected_hash'] else 'Đã tính SHA-256; chưa có mã đối chiếu') if self.lang=='vi' else ('SHA-256 matched' if r['expected_hash'] else 'SHA-256 calculated; no trusted reference')) if st=='completed' else '—'
         window = (f"\n\n{self.t('schedule_window')}\n{format_time(r['scheduled_at'])}\n→ {format_time(r['stop_at']) or '—'}" if r['scheduled_at'] is not None else '')
+        if r['repeat_days']:
+            window += f"\n{self.t('repeat')}: {self.t(repeat_key(r['repeat_days']))}"
         queue=f"\n\n{self.t('queue_name')}\n{r['queue_name'] or self.t('ungrouped')}\n{self.t('priority')}: {self.t({-1:'low',0:'normal',1:'high'}[r['priority']])}"
         queue += f"\n{self.t('cap')}: " + (human(r['speed_limit'])+'/s' if r['speed_limit'] else self.t('unlimited'))
         retry=f"\n\n{self.t('retries')}: {r['retry_count']}" + (f"\n{self.t('retry_next')}\n{format_time(r['retry_at'])}" if r['retry_at'] is not None else '')
@@ -794,11 +829,77 @@ class App:
         elif not self.tray_ready and time.monotonic() - self.tray_started > 4:
             self._tray_failed()
 
+    def toggle_shutdown(self):
+        if self.finish_plan:
+            self.cancel_shutdown()
+            return
+        rows = self.engine.list()
+        plan = FinishPlan(rows)
+        if plan.check(rows, False) != 'wait':
+            messagebox.showinfo(self.t('power_title'),self.t('power_block'),parent=self.root)
+            return
+        if messagebox.askyesno(self.t('power_title'), self.t('power_ask').format(n=len(plan.targets)),
+                               parent=self.root, default='no'):
+            self.finish_plan = plan
+            self.power_button.configure(text=self.t('disarm'))
+
+    def cancel_shutdown(self):
+        self.finish_plan = None
+        if self.power_window is not None:
+            self.power_window.destroy()
+            self.power_window = None
+        self.power_button.configure(text=self.t('power'))
+
+    def poll_shutdown(self):
+        if not self.finish_plan:
+            return
+        with self.engine.lock:
+            status = self.finish_plan.check(self.engine.list(), bool(self.engine.workers))
+        if status == 'cancel':
+            self.cancel_shutdown()
+            self._show_from_tray()
+            messagebox.showinfo(self.t('power_title'),self.t('power_cancel'),parent=self.root)
+            return
+        if status != 'ready':
+            return
+        now = time.monotonic()
+        if self.power_window is None:
+            if self.modal_open() or self.root.grab_current() is not None:
+                return
+            self._show_from_tray()
+            w = self.power_window = self.dialog(self.t('power_title'),490,205)
+            w.protocol('WM_DELETE_WINDOW', self.cancel_shutdown)
+            w.bind('<Escape>', lambda e: self.cancel_shutdown())
+            self.power_label = ttk.Label(w,wraplength=420,font=('TkDefaultFont',12,'bold'))
+            self.power_label.pack(padx=20,pady=24)
+            cancel = ttk.Button(w,text=self.t('disarm'),command=self.cancel_shutdown,style='Primary.TButton')
+            cancel.pack()
+            cancel.focus_set()
+            w.lift()
+            self.power_deadline = now + 60
+            self.power_last = now
+        if (now-self.power_last > 3 or not self.power_window.winfo_exists()
+                or self.power_window.state() != 'normal' or self.root.grab_current() is not self.power_window):
+            self.cancel_shutdown()
+            return
+        self.power_last = now
+        remaining = self.power_deadline - now
+        if remaining > 0:
+            self.power_label.configure(text=self.t('power_timer').format(n=int(remaining+0.999)))
+            return
+        self.cancel_shutdown()
+        try:
+            request_shutdown()
+        except (OSError, subprocess.SubprocessError, KeyError):
+            messagebox.showerror(self.t('power_title'),self.t('power_fail'),parent=self.root)
+
     def poll(self):
         self.poll_after = None
         if self.closing: return
         self._poll_tray()
         if self.closing: return
+        self.poll_shutdown()
+        if self.closing:return
         self._poll_updates()
         if self.root.state() != 'withdrawn':
             self.refresh()
@@ -945,7 +1046,14 @@ class App:
         title=self.t('selected_count').format(n=len(ids)) if many else r['name']
         ttk.Label(f,text=title,width=1,font=('TkDefaultFont',12,'bold')).pack(fill='x',pady=(0,8))
         ttk.Label(f,text=self.t('schedule_hint'),wraplength=570).pack(anchor='w',pady=(0,8))
-        ttk.Label(f,text=f"{self.t('schedule_tz')}: {datetime.now().astimezone().strftime('%Z %z')}",style='Muted.TLabel').pack(anchor='w')
+        repeat_row = ttk.Frame(f)
+        repeat_row.pack(fill='x')
+        ttk.Label(repeat_row,text=self.t('repeat')).pack(side='left')
+        frequency = ttk.Combobox(repeat_row, state='readonly', width=15,
+                                 values=[self.t(k) for k in ('once','daily','weekly')])
+        frequency.current((0,1,7).index(r['repeat_days']) if not many else 0)
+        frequency.pack(side='left',padx=8)
+        ttk.Label(repeat_row,text=datetime.now().astimezone().strftime('%Z %z'),style='Muted.TLabel').pack(side='right')
         vals={}
         for key,value in [('schedule_start',format_time(r['scheduled_at']) or suggested_start()),('schedule_stop',format_time(r['stop_at']))]:
             ttk.Label(f,text=self.t(key)).pack(anchor='w',pady=(8,2)); vals[key]=tk.StringVar(value=value); ttk.Entry(f,textvariable=vals[key]).pack(fill='x')
@@ -986,7 +1094,7 @@ class App:
                 if many and any(not self.engine.has_source(key) for key in ids):
                     error.configure(text=self.t('missing_urls'))
                     return
-                self.engine.schedule_many(ids,start,end,gap_minutes=int(gap.get()),
+                self.engine.schedule_many(ids,start,end,gap_minutes=int(gap.get()),repeat_days=(0,1,7)[frequency.current()],
                                           new_url=vals['url'].get() if needs_url else None)
                 w.destroy(); self.filter='scheduled'; self.refresh()
             except (DownloadError,ValueError,OSError,OverflowError) as e: error.config(text=diagnostic(e, self.lang))
@@ -1107,6 +1215,7 @@ class App:
     def close(self):
         if self.closing:return
         self.closing=True
+        self.cancel_shutdown()
         self._stop_tray()
         self._stop_bridge()
         for w in self.root.winfo_children():

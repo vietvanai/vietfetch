@@ -85,6 +85,9 @@ VI = {'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL 
  'VietFetch is closing.': 'VietFetch đang đóng.'}
 
 VI.update({
+    'Choose daily or weekly recurrence.': 'Chọn lặp hằng ngày hoặc hằng tuần.',
+    'The stop time must not overlap the next occurrence.': 'Giờ dừng không được sau giờ bắt đầu kỳ kế tiếp.',
+    'Could not create the next scheduled download.': 'Đã tải xong nhưng không tạo được lịch tiếp theo.',
     'Choose an interval from 0 to 1440 minutes.': 'Chọn khoảng cách từ 0 đến 1.440 phút.',
     'Re-enter the source URL to resume safely.': 'Nhập lại URL nguồn để tiếp tục tải an toàn.',
     'Automatic retry disabled or retry budget reduced.': 'Đã tắt hoặc giảm số lần thử lại tự động.',

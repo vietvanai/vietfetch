@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from .vault import SourceVault
-from .schedule import validate_window
+from .schedule import validate_window, next_window
 
 CHUNK = 128 * 1024
 TIMEOUT = 15
@@ -310,7 +310,7 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
+        for col, spec in (('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
         self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
@@ -376,6 +376,8 @@ class Engine:
 
     def _set(self, id, **fields):
         with self.lock:
+            if 'scheduled_at' in fields and fields['scheduled_at'] is None:
+                fields.update(repeat_days=0, repeat_name=None)
             fields['updated'] = time.time()
             sql = ','.join(f'{k}=?' for k in fields)
             self.db.execute(f'UPDATE downloads SET {sql} WHERE id=?', (*fields.values(), id))
@@ -554,12 +556,16 @@ class Engine:
     def has_source(self, id):
         with self.lock: return id in self.urls
 
-    def schedule(self, id, start, end=None, new_url=None):
-        self.schedule_many([id], start, end, new_url=new_url)
+    def schedule(self, id, start, end=None, new_url=None, *, repeat_days=0):
+        self.schedule_many([id], start, end, new_url=new_url, repeat_days=repeat_days)
 
-    def schedule_many(self, ids, start, end=None, *, gap_minutes=0, new_url=None):
+    def schedule_many(self, ids, start, end=None, *, gap_minutes=0, new_url=None, repeat_days=0):
         """One common deadline, staggered earliest starts in the supplied order."""
         keys = tuple(dict.fromkeys(ids))
+        if type(repeat_days) is not int or repeat_days not in (0,1,7):
+            raise ValueError('Choose daily or weekly recurrence.')
+        if repeat_days and end is not None and end - start > repeat_days * 86400:
+            raise ValueError('The stop time must not overlap the next occurrence.')
         if type(gap_minutes) is not int or not 0 <= gap_minutes <= 1440:
             raise ValueError('Choose an interval from 0 to 1440 minutes.')
         if new_url is not None and len(keys) != 1:
@@ -576,10 +582,11 @@ class Engine:
                 validate_window(when, end, now)
                 url = validate_url(new_url) if new_url is not None else self.urls.get(key)
                 if not url: raise DownloadError('Re-enter the source URL before scheduling.')
-                updates.append((when, end, public_url(url), now, key))
+                updates.append((when, end, public_url(url), now, repeat_days,
+                                (row['repeat_name'] or row['name']) if repeat_days else None, key))
             with self.db:
                 self.db.executemany("""UPDATE downloads SET state='scheduled',scheduled_at=?,
-                    stop_at=?,origin=?,updated=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
+                    stop_at=?,origin=?,updated=?,repeat_days=?,repeat_name=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
             if new_url is not None:
                 self.urls[keys[0]] = url
             for key in keys:
@@ -600,9 +607,51 @@ class Engine:
                 updates.append(('paused' if state in ('scheduled','queued','retry_wait') else state, time.time(), key))
             with self.db:
                 self.db.executemany("""UPDATE downloads SET state=?,updated=?,scheduled_at=NULL,
-                    stop_at=NULL,retry_at=NULL,retry_count=0 WHERE id=?""", updates)
+                    stop_at=NULL,repeat_days=0,repeat_name=NULL,retry_at=NULL,retry_count=0 WHERE id=?""", updates)
             for _, _, key in updates:
                 self.retry_deadlines.pop(key, None)
+
+    def _expire_window(self, key, now):
+        with self.lock:
+            row = self._get(key)
+            self.retry_deadlines.pop(key, None)
+            if self.closed and row['repeat_days']:
+                self._set(key, state='needs_link', retry_at=None, error='Re-enter URL and confirm a new schedule.')
+            elif row['repeat_days'] and row['stop_at'] is not None and now >= row['stop_at']:
+                start, end = next_window(row['scheduled_at'], row['stop_at'], row['repeat_days'], now)
+                self._set(key, state='scheduled', scheduled_at=start, stop_at=end,
+                          retry_at=None, retry_count=0, error=None)
+            else:
+                self._set(key, state='paused', scheduled_at=None, stop_at=None, retry_at=None,
+                          error='Scheduled window ended before transfer started.' if row['state'] in ('queued','scheduled','retry_wait') else None)
+
+    def _repeat_completed(self, row, url):
+        # Called under the engine lock after successful verification and publication.
+        now = time.time()
+        start, end = next_window(row['scheduled_at'], row['stop_at'], row['repeat_days'], now)
+        original = Path(row['repeat_name'] or row['name'])
+        parent = Path(row['target']).parent
+        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(start))
+        suffix = original.suffix[:40]
+        stem = original.stem[:100]
+        key = uuid.uuid4().hex
+        for i in range(1000):
+            name = f"{stem}-{stamp}{'-'+str(i) if i else ''}{suffix}"
+            target = parent / name
+            if not os.path.lexists(target) and not self.db.execute(
+                    'SELECT 1 FROM downloads WHERE target=?', (str(target),)).fetchone():
+                break
+        else:
+            raise DownloadError('Destination reserved by another download.')
+        with self.db:
+            self.db.execute("""INSERT INTO downloads
+                (id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,
+                 priority,queue_name,scheduled_at,stop_at,repeat_days,repeat_name)
+                VALUES(?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?,?,?)""",
+                (key,name,public_url(url),str(target),row['connections'],row['expected_hash'],
+                 row['speed_limit'],now,now,row['priority'],row['queue_name'],start,end,
+                 row['repeat_days'],original.name))
+        self.urls[key] = url
 
     def _schedule_loop(self):
         while not self._scheduler_stop.wait(.2):
@@ -619,9 +668,9 @@ class Engine:
             if end is not None and now >= end:
                 if st in ('scheduled','queued','retry_wait'):
                     self.retry_deadlines.pop(id,None)
-                    self._set(id,state='paused',scheduled_at=None,stop_at=None,retry_at=None,error='Scheduled window ended before transfer started.')
+                    self._expire_window(id, now)
                 elif st in ('probing','downloading') and id in self.stops:
-                    self._set(id,state='pausing',scheduled_at=None,stop_at=None,error=None)
+                    self._set(id,state='pausing',error=None)
                     self.stops[id].set()
             elif st == 'scheduled' and now >= row['scheduled_at']:
                 if id not in self.urls:
@@ -649,7 +698,7 @@ class Engine:
             now = time.time()
             if row['scheduled_at'] is not None and now < row['scheduled_at']: continue
             if row['stop_at'] is not None and now >= row['stop_at']:
-                self._set(id,state='paused',scheduled_at=None,stop_at=None,error='Scheduled window ended before transfer started.'); continue
+                self._expire_window(id, now); continue
             url = self.urls.get(id)
             if not url:
                 self._set(id, state='needs_link', error='Enter the source URL.'); continue
@@ -741,7 +790,7 @@ class Engine:
         try:
             self._download(id, row, url, stop, work)
         except Paused:
-            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None)
+            self._expire_window(id, time.time())
         except TransientError as e:
             with self.lock:
                 current = self._get(id)
@@ -750,16 +799,19 @@ class Engine:
                     host = urllib.parse.urlsplit(url).hostname
                     self.host_cooldown[host] = max(self.host_cooldown.get(host,0),time.monotonic()+delay)
                 if stop.is_set() or self.closed or (current['stop_at'] is not None and time.time()+delay >= current['stop_at']):
-                    self._set(id,state='paused',error='Retry cancelled or outside scheduled window.',scheduled_at=None,stop_at=None,retry_at=None)
+                    if current['repeat_days'] and current['stop_at'] is not None and not self.closed:
+                        self._expire_window(id, max(time.time(), current['stop_at']))
+                    else:
+                        self._set(id,state='paused',error='Retry cancelled or outside scheduled window.',scheduled_at=None,stop_at=None,retry_at=None)
                 elif current['retry_count'] < self.max_retries and delay <= 300:
                     self.retry_deadlines[id] = time.monotonic()+delay
                     self._set(id,state='retry_wait',retry_count=current['retry_count']+1,retry_at=time.time()+delay,error=str(e))
                 else:
                     self._set(id,state='error',retry_at=None,error=str(e)+' Retry budget exhausted or server requested a long delay.')
         except NeedsLink as e:
-            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None) if stop.is_set() else self._set(id,state='needs_link',error=str(e),retry_at=None)
+            self._expire_window(id, time.time()) if stop.is_set() else self._set(id,state='needs_link',error=str(e),retry_at=None)
         except DownloadError as e:
-            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None) if stop.is_set() else self._set(id,state='error',error=str(e),retry_at=None)
+            self._expire_window(id, time.time()) if stop.is_set() else self._set(id,state='error',error=str(e),retry_at=None)
         except OSError as e:
             self._set(id,state='error',error=disk_error(e))
         except (http.client.HTTPException, sqlite3.Error):
@@ -772,7 +824,16 @@ class Engine:
                 p = self.progress.pop(id,None)
                 if p and self._get(id)['state'] != 'completed': self._set(id,downloaded=int(p['downloaded']))
                 self.workers.pop(id,None); self.stops.pop(id,None)
-                if self._get(id)['state'] == 'completed': self.urls.pop(id,None)
+                if self._get(id)['state'] == 'completed':
+                    if row['repeat_days']:
+                        try:
+                            latest = self._get(id)
+                            row.update(speed_limit=latest['speed_limit'], priority=latest['priority'],
+                                       queue_name=latest['queue_name'])
+                            self._repeat_completed(row, url)
+                        except (OSError, ValueError, OverflowError, sqlite3.Error, DownloadError):
+                            self._set(id, error='Could not create the next scheduled download.')
+                    self.urls.pop(id,None)
                 self._dispatch()
 
     def _download(self,id,row,url,stop,work):
