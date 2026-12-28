@@ -20,7 +20,7 @@ def respond(folder, grant):
     time.sleep(1)
     subprocess.run(['scrot', '-o', str(image)], check=True)
     output = subprocess.check_output(['tesseract', str(image), 'stdout', '--psm', '11', 'tsv'], text=True)
-    words = list(csv.DictReader(io.StringIO(output), delimiter='\t'))
+    words = list(csv.DictReader(io.StringIO(output), delimiter='\t', quoting=csv.QUOTE_NONE))
     labels = ' '.join(w['text'] for w in words if w['text'])
     print('Dialog:', labels[:500])
     assert 'download' in labels.lower() and 'VietFetch' in labels
@@ -69,7 +69,7 @@ def run(tmp, stack):
 
     def download(name, capture):
         tab = ctx.new_page()
-        tab.goto(f'http://127.0.0.1:{server.server_port}/page/{name}')
+        tab.goto(f'http://127.0.0.1:{server.server_port}/page/{name}', wait_until='commit')
         if capture:
             item = wait_for(bridge.take, 'No capture with permission enabled', 12)
             assert item.url.endswith('/'+name)
