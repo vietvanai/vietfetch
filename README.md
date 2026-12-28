@@ -1,4 +1,10 @@
-# VietFetch 0.8.0 — pre-alpha desktop reference build
+# VietFetch 0.9.0 — Bản thử nghiệm
+
+## Cài đặt trên macOS
+
+Chọn DMG có đuôi `arm64.dmg` cho Apple Silicon hoặc `x86_64.dmg` cho Intel. Sao chép cả thư mục **VietFetch Preview** vào Applications để giữ ứng dụng, bộ kết nối và tiện ích cùng nhau. Đây là bản thử nghiệm chưa được Apple công chứng. Giữ nguyên thiết lập Gatekeeper.
+
+Khi nâng cấp từ 0.8, thoát ứng dụng và sao lưu thư mục `~/Library/Application Support/FlowDown` cùng các phần tải dở. Giữ đường dẫn thư viện cũ. Nếu di chuyển bộ kết nối, gỡ đăng ký cũ trước khi [đăng ký lại trình duyệt](docs/BROWSER_SETUP.md). Chỉ các URL đã được người dùng cho phép lưu mới có thể tự khôi phục từ kho bảo mật.
 
 VietFetch (trước đây là FlowDown) là ứng dụng quản lý tải xuống local-first lấy nghiệp vụ Nexonic Download Manager làm tham chiếu. Đây là mã nguồn chạy thật, không phải bản cài đặt chính thức. Không có tài khoản, dịch vụ backend hoặc telemetry riêng. Chỉ sử dụng để tải tài nguyên được phép truy cập và lưu.
 
@@ -6,7 +12,7 @@ VietFetch (trước đây là FlowDown) là ứng dụng quản lý tải xuốn
 
 Yêu cầu Python 3.10 trở lên có Tkinter (khuyến nghị Python 3.12). Cài Python từ nguồn chính thức nếu chưa có. Không cần cài thư viện Python bổ sung để chạy engine/app. Kiểm tra Tkinter bằng `python -m tkinter` hoặc `python3 -m tkinter`.
 
-**Windows**: giải nén toàn bộ ZIP, mở thư mục `VietFetch_v0.8`, chạy `run_windows.cmd` hoặc trong PowerShell chạy:
+**Windows**: giải nén toàn bộ ZIP, mở thư mục mã nguồn, chạy `run_windows.cmd` hoặc trong PowerShell chạy:
 
 ```powershell
 py -3 -m vietfetch
@@ -146,16 +152,16 @@ python -m vietfetch --smoke-test ./new-smoke-report.json
 
 ## Native preview CI handover
 
-See [GitHub release setup](docs/GITHUB_RELEASE_SETUP.md) for the local Git bundle, private repository bootstrap, manually triggered native runner matrix, unsigned installer/portable ZIP/DMG recipes and the additional package QA gates. The application version remains 0.8.0; this is a release-engineering update, not a native beta release. No remote push or native run has yet been verified.
+Xem [quy trình đóng gói trên GitHub](docs/GITHUB_RELEASE_SETUP.md) và [danh sách kiểm tra trước khi phát hành](docs/RELEASE_CHECKLIST.md).
 
-## Giao diện đang phát triển cho 0.9.0
+## Giao diện 0.9.0
 
 - Nhấn Ctrl+F (⌘F trên macOS) để tìm tên tệp. Nhấn Esc trong ô tìm kiếm để xóa các bộ lọc.
 - Nhấp tiêu đề cột để sắp tăng, giảm rồi trở về thứ tự ban đầu. Giá trị chưa biết luôn ở cuối. Nút **Chi tiết** giúp mở rộng bảng trên màn hình nhỏ.
 - Nhấp phải một dòng để xem thao tác khả dụng. Khi bảng có tiêu điểm, phím cách tạm dừng hoặc tiếp tục, Delete yêu cầu xác nhận xóa. Nhấp đúp lượt đã tải xong để mở thư mục chứa tệp.
 - Trong **Thêm URL**, nút **Dán URL** chỉ đọc bộ nhớ tạm khi bạn nhấn. Chọn **Tải ngay** hoặc **Tải sau**.
 - Chọn **Tất cả nhóm → Thao tác tất cả** để dừng hoặc tiếp tục trên toàn thư viện, bao gồm lượt bị ẩn. Dừng sẽ hủy lịch của các lượt bị dừng. Tiếp tục bỏ qua các lượt cần URL mới, cần tải lại từ đầu hoặc cần xem xét lỗi.
-- Tiện ích Chromium và Firefox dùng tiếng Việt. Ứng dụng vẫn hỗ trợ chuyển sang tiếng Anh. Bản phát triển này chưa đổi số phiên bản phát hành.
+- Tiện ích Chromium và Firefox dùng tiếng Việt. Ứng dụng vẫn hỗ trợ chuyển sang tiếng Anh.
 
 ### Theo dõi từng lượt tải
 

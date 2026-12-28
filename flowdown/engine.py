@@ -21,6 +21,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from . import __version__
 from .vault import SourceVault
 from .schedule import validate_window, next_window
 
@@ -129,7 +130,7 @@ OPENER = urllib.request.build_opener(SafeRedirect())
 
 
 def open_http(url, headers=None):
-    h = {'Accept-Encoding': 'identity', 'User-Agent': 'VietFetch/0.8'}
+    h = {'Accept-Encoding': 'identity', 'User-Agent': f'VietFetch/{__version__}'}
     h.update(headers or {})
     try:
         r = OPENER.open(urllib.request.Request(url, headers=h), timeout=TIMEOUT)

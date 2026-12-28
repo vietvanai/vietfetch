@@ -1,7 +1,7 @@
 """Native package QA, only on a disposable GitHub-hosted runner.
 No user-library access, browser registration, security overrides, or auto-release.
 """
-import json, os, platform, shutil, struct, subprocess, sys, tempfile, zipfile
+import json, os, platform, plistlib, shutil, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 from package_native import ROOT, VERSION, write_checksums
 OUT=ROOT/'release-out'
@@ -104,7 +104,15 @@ def mac(work):
         subprocess.run(['ditto',str(mounted/'VietFetch Preview'),str(local)],check=True,timeout=90)
     finally:
         subprocess.run(['hdiutil','detach',str(mounted)],check=True,timeout=90)
-    return {'copied_from_dmg':smoke(local/'VietFetch.app/Contents/MacOS/VietFetch',local/'VietFetchHost/VietFetchHost',work/'copied.json')}
+    info = plistlib.loads((local/'VietFetch.app/Contents/Info.plist').read_bytes())
+    for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
+        if info.get(key) != VERSION:
+            raise RuntimeError(f'Incorrect {key} in distributed application.')
+    for binary in (local/'VietFetch.app/Contents/MacOS/VietFetch', local/'VietFetchHost/VietFetchHost'):
+        arches = subprocess.check_output(['lipo', '-archs', str(binary)], text=True, timeout=30).split()
+        if platform.machine() not in arches:
+            raise RuntimeError(f'Wrong architecture for {binary.name}: {arches}')
+    return {'bundle_version': VERSION, 'copied_from_dmg':smoke(local/'VietFetch.app/Contents/MacOS/VietFetch',local/'VietFetchHost/VietFetchHost',work/'copied.json')}
 
 
 def main():

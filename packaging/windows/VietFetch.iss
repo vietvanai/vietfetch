@@ -1,5 +1,7 @@
 #define AppName "VietFetch"
-#define AppVersion "0.8.0"
+#ifndef AppVersion
+#error AppVersion is required. Build via tools/package_native.py
+#endif
 [Setup]
 AppId={{D789AE55-2CF4-49CB-8C3B-5A3DA385D788}
 AppName={#AppName} Preview
@@ -14,7 +16,7 @@ MinVersion=10.0
 UninstallDisplayIcon={app}\VietFetch\VietFetch.exe
 SetupIconFile=..\..\flowdown\assets\VietFetch.ico
 OutputDir=..\..\release-out
-OutputBaseFilename=VietFetch-0.8.0-preview-windows-x64-setup
+OutputBaseFilename=VietFetch-{#AppVersion}-preview-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

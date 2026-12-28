@@ -92,7 +92,7 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(self.engine.list()[0]['state'],'paused');self.assertEqual(self.server.requested,[])
 
     def test_vietfetch_logo_and_theme(self):
-        self.assertEqual(self.root.title(),'VietFetch 0.8')
+        self.assertEqual(self.root.title(),'VietFetch 0.9.0')
         self.assertEqual(self.app.brand_label.cget('text'),'VietFetch')
         self.assertEqual(self.app.brand_image.width(),168)
         self.assertEqual(self.app.window_icon.width(),64)
@@ -205,8 +205,8 @@ class TestDesktop(unittest.TestCase):
 
         from flowdown.updates import select_release
         release = select_release(
-            [{'tag_name': 'v0.9.0-beta.1', 'draft': False, 'prerelease': True}],
-            '0.8.0', preview=True,
+            [{'tag_name': 'v0.9.1-beta.1', 'draft': False, 'prerelease': True}],
+            '0.9.0', preview=True,
         )
         with (
             patch('flowdown.app.check_release', return_value=release),

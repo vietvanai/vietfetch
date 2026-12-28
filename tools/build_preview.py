@@ -2,6 +2,8 @@
 import subprocess, sys, shutil, json, platform, uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from flowdown import __version__ as VERSION
 ASSETS=ROOT/'flowdown/assets'
 if sys.platform not in ('win32','darwin'):
     raise SystemExit('Build this preview on the target Windows or macOS system.')
@@ -11,9 +13,19 @@ icon = ASSETS/'VietFetch.ico' if sys.platform == 'win32' else ROOT/'branding/ico
 cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
 if sys.platform == 'darwin':
     cmd += ['--osx-bundle-identifier', 'com.vietfetch.downloadmanager', '--hidden-import', 'pystray._darwin']
+    # Set Finder metadata before PyInstaller creates the ad-hoc bundle signature.
+    subprocess.run(['pyi-makespec', *cmd[5:], str(ROOT/'launch.py')], cwd=ROOT, check=True)
+    spec = ROOT/'VietFetch.spec'
+    source = spec.read_text(encoding='utf-8')
+    marker = 'bundle_identifier='
+    if source.count(marker) != 1:
+        raise RuntimeError('Unexpected PyInstaller macOS specification.')
+    info = {'CFBundleVersion': VERSION, 'CFBundleShortVersionString': VERSION}
+    spec.write_text(source.replace(marker, f'info_plist={info!r}, {marker}'), encoding='utf-8')
+    subprocess.run(cmd[:5]+[str(spec)], cwd=ROOT, check=True)
 else:
     cmd += ['--hidden-import', 'pystray._win32']
-subprocess.run(cmd+[str(ROOT/'launch.py')],cwd=ROOT,check=True)
+    subprocess.run(cmd+[str(ROOT/'launch.py')],cwd=ROOT,check=True)
 # Keep native messaging stdout binary and separate from the windowed app.
 host_cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--console', '--onedir', '--name', 'VietFetchHost']
 for family in ('chromium', 'firefox'):
@@ -34,5 +46,5 @@ shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md'
 # A fresh build ID links binary smoke and packaging.
 (ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
     'build_id': uuid.uuid4().hex, 'platform': sys.platform,
-    'architecture': platform.machine(), 'version': '0.8.0',
+    'architecture': platform.machine(), 'version': VERSION,
 },indent=2)+'\n',encoding='utf-8')

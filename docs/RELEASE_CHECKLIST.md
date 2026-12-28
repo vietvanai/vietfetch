@@ -1,4 +1,4 @@
-# VietFetch 0.8 — Native preview acceptance checklist
+# VietFetch 0.9.0 — Native preview acceptance checklist
 
 This is a release gate, not a declaration that Windows/macOS builds exist. Run in a disposable test account or test machine with backed-up data and authorized HTTP fixtures. Preserve logs and checksums. No gate is waived by Linux test counts.
 

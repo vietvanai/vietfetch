@@ -1,5 +1,5 @@
 """Brand upgrade checks (standard library, no display required)."""
-import os, struct, tempfile, unittest, xml.etree.ElementTree as ET
+import json, os, struct, tempfile, unittest, xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 from flowdown.app import app_data, ASSETS
@@ -9,7 +9,11 @@ from flowdown.engine import Engine
 
 class BrandTests(unittest.TestCase):
     def test_version_alias(self):
-        self.assertEqual(__version__, '0.8.0'); self.assertEqual(public_version,__version__)
+        self.assertEqual(__version__, '0.9.0'); self.assertEqual(public_version,__version__)
+    def test_browser_versions(self):
+        for family in ('chromium', 'firefox'):
+            path = Path(__file__).resolve().parents[1]/'browser'/family/'manifest.json'
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['version'], __version__)
     def test_legacy_storage_locations(self):
         for osname, env, expected in [('win32',{'LOCALAPPDATA':'/tmp/local'},Path('/tmp/local/FlowDown')),('linux',{'XDG_DATA_HOME':'/tmp/data'},Path('/tmp/data/FlowDown')),('darwin',{},Path.home()/'Library/Application Support/FlowDown')]:
             with patch('flowdown.app.sys.platform',osname),patch.dict(os.environ,env):

@@ -3,7 +3,8 @@ from __future__ import annotations
 import argparse, hashlib, json, os, platform, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.8.0'
+sys.path.insert(0, str(ROOT))
+from flowdown import __version__ as VERSION
 
 
 def digest(path):
@@ -99,7 +100,7 @@ def main():
             with zipfile.ZipFile(out/f'VietFetch-{VERSION}-preview-windows-x64-portable.zip', 'x', zipfile.ZIP_DEFLATED) as z:
                 for p in sorted(stage.rglob('*')):
                     if p.is_file(): z.write(p, p.relative_to(stage.parent))
-            subprocess.run([compiler(), '/Qp', str(ROOT/'packaging/windows/VietFetch.iss')], check=True)
+            subprocess.run([compiler(), '/Qp', f'/DAppVersion={VERSION}', str(ROOT/'packaging/windows/VietFetch.iss')], check=True)
             if not (out/f'VietFetch-{VERSION}-preview-windows-x64-setup.exe').is_file():
                 raise RuntimeError('Installer compiler did not produce the expected EXE.')
             build_msi(stage, out)

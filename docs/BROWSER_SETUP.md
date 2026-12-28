@@ -1,4 +1,4 @@
-# VietFetch Browser Integration 0.8 — Developer preview
+# Tích hợp trình duyệt VietFetch 0.9.0
 
 ## Phạm vi và trạng thái
 
