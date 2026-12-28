@@ -42,7 +42,8 @@ def serve(stdin, stdout, data_dir):
         result = forward(data_dir, message, browser_input=browser_input)
     except (EOFError, ValueError, UnicodeError, OSError, TypeError):
         result = response('invalid_request')
-    write_message(stdout, result)
+    if result is not None:
+        write_message(stdout, result)
 
 
 def main():

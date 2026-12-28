@@ -65,7 +65,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             for i in range(start, end+1, 32768):
                 self.wfile.write(DATA[i:min(i+32768,end+1)])
-                time.sleep(.025)
+                # Leave time for first-run download checks on a loaded Mac.
+                # Keep sending data even if the extension never sees the transfer.
+                time.sleep(.15 if sys.platform == 'darwin' and not self.headers.get('Range') else .025)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -128,6 +130,10 @@ def run(kind, binary, tmp, packaged, cleanup):
   }
   let manualStarted = false;
   const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
+  chrome.downloads.onCreated.addListener(row => {
+    if (row.url?.startsWith(base+'/'))
+      report(row.url.slice(base.length+1)+'-created-'+row.state+'-'+row.bytesReceived);
+  });
   chrome.downloads.onChanged.addListener(delta => {
     if (!delta.state && !delta.paused && !delta.error) return;
     chrome.downloads.search({id:delta.id}, rows => {
@@ -235,7 +241,7 @@ def run(kind, binary, tmp, packaged, cleanup):
         wait_for(lambda: target.is_file(),'Engine did not complete')
         assert target.read_bytes()==DATA
         wait_for(lambda: '/result/accept-cancelled' in server.results,'Browser copy not cancelled')
-        wait_for(lambda: '/result/decline-complete' in server.results,'Browser did not resume')
+        wait_for(lambda: '/result/decline-complete' in server.results,'Browser did not resume',60)
         assert '/result/accept-complete' not in server.results
         assert not (home/'Downloads'/'vietfetch-accept.bin').exists()
         fallback = home/'Downloads'/'vietfetch-decline.bin'

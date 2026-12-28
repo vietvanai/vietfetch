@@ -80,10 +80,12 @@ class CaptureTests(unittest.TestCase):
                      ThreadPoolExecutor(1) as pool, os.fdopen(read,'rb') as source:
                     with os.fdopen(write,'wb') as browser:
                         write_message(browser,self.msg)
-                        result = pool.submit(serve,source,BytesIO(),None)
+                        output = BytesIO()
+                        result = pool.submit(serve,source,output,None)
                         item = b.inbox.get(timeout=3)
                         self.assertTrue(item.pending())
                     result.result(timeout=3)
+                    self.assertEqual(output.getvalue(), b'')
                     self.assertTrue(item.done.wait(3))
                     self.assertIsNone(item.commit(lambda: 'unexpected'))
             finally:

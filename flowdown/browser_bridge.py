@@ -177,7 +177,9 @@ def forward(data_dir, message, *, browser_input=None):
                 # One request per port. EOF or extra input invalidates the offer.
                 # Closing this IPC connection also dismisses the desktop prompt.
                 ready = wait([conn, browser_input], timeout)
-                if browser_input in ready or conn not in ready:
+                if browser_input in ready:
+                    return None  # The port has gone away. There is no reply channel.
+                if conn not in ready:
                     return response('declined')
                 timeout = 2
             result = decode(read_ipc(conn, d['family'], timeout))
