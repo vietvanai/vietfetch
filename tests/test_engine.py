@@ -1,6 +1,7 @@
 import hashlib
 import http.server
 import re
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,12 @@ SHA = hashlib.sha256(DATA).hexdigest()
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        # Numeric loopback only. Avoid reverse DNS during fixture startup on macOS.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
     def __init__(self):
         super().__init__(('127.0.0.1',0),Handler)
         self.etag='"fixture-v1"'; self.requested=[]; self.active=0; self.peak=0; self.mutex=threading.Lock()

@@ -119,9 +119,15 @@ class Startup(unittest.TestCase):
             e.vault = Mock()
             key = e.add(url,path,expected_hash=SHA,connections=1)
             e.remember_source(key)
-            deadline = time.monotonic()+5
-            while e.list()[0]['downloaded'] < 200000 and time.monotonic()<deadline:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                row = e.list()[0]
+                progress = row['downloaded']
+                if progress >= 200000 or row['state'] in ('error', 'completed'):
+                    break
                 time.sleep(.01)
+            self.assertGreaterEqual(progress, 200000, row['state'])
+            self.assertLess(progress, len(DATA))
         finally:
             e.close()
         e = Engine(self.root)
@@ -129,8 +135,12 @@ class Startup(unittest.TestCase):
         e.vault = Mock()
         e.vault.read.return_value = url
         self.assertEqual(e.restore_queue(),(1,0))
-        deadline = time.monotonic()+10
-        while key in e.workers and time.monotonic()<deadline:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            row = e.list()[0]
+            if row['state'] in ('completed', 'error', 'needs_link'):
+                break
             time.sleep(.02)
+        self.assertEqual(row['state'], 'completed', row['error'])
         self.assertEqual(path.read_bytes(),DATA)
         self.assertTrue(any(start > 0 for _,start,_,_ in server.requested))

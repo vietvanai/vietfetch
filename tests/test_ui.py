@@ -1,4 +1,5 @@
 """Display-required integration tests. Run with xvfb on Linux or a real desktop."""
+import gc
 import os
 import sys
 import tempfile
@@ -25,7 +26,15 @@ class TestDesktop(unittest.TestCase):
         self.root=tk.Tk(); self.engine=Engine(self.folder/'library'); self.app=App(self.root,self.engine,'en'); self.root.update()
         self.server=Server(); self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start(); self.base=f'http://127.0.0.1:{self.server.server_port}'
     def tearDown(self):
-        self.root.destroy(); self.engine.close(); self.server.shutdown(); self.server.server_close(); self.thread.join(); self.temp.cleanup()
+        self.engine.close()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.root.destroy()
+        self.temp.cleanup()
+        # Release cycles while the Tk thread still owns the interpreter.
+        self.app = self.root = None
+        gc.collect()
     def wait(self,predicate,timeout=6):
         end=time.monotonic()+timeout
         while time.monotonic()<end:

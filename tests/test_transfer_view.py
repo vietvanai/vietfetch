@@ -1,3 +1,4 @@
+import gc
 import io
 import tempfile
 import threading
@@ -86,6 +87,8 @@ class TransferTests(unittest.TestCase):
                 engine.close()
 
     def test_native_toolbar_and_window(self):
+        # Collect Tk cycles on the main thread before the next test starts workers.
+        self.addCleanup(gc.collect)
         import tkinter as tk
         try:
             root = tk.Tk()
