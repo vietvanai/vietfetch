@@ -125,6 +125,24 @@ for (const kind of ['chromium','firefox']) {
       assert.deepEqual(actions.splice(0),['pause','capture']);
     }
   }
+  // A stale permission check must not pause a download after turning capture off.
+  const {contains, remove} = chrome.permissions;
+  let staleCheck, completeRemoval;
+  chrome.permissions.contains = (_,cb) => { staleCheck = cb; };
+  chrome.permissions.remove = (_,cb) => { completeRemoval = cb; };
+  start();
+  chrome.runtime.onMessage.fire({action:'disableCapture'},{id:'test'},()=>{});
+  start({}, false);
+  assert.equal(timers.size,0);
+  completeRemoval(true);
+  staleCheck(true);
+  assert.deepEqual(actions,[]);
+  chrome.permissions.contains = contains;
+  chrome.permissions.remove = () => { throw new Error('Permission unavailable'); };
+  let failedRemoval;
+  chrome.runtime.onMessage.fire({action:'disableCapture'},{id:'test'},r=>failedRemoval=r);
+  assert.equal(failedRemoval.removed,false);
+  chrome.permissions.remove = remove;
   fail=true;
   start();
   assert.deepEqual(actions.splice(0),['pause','resume']);
@@ -143,7 +161,7 @@ for (const kind of ['chromium','firefox']) {
   const chrome = {
     tabs:{query(q, cb){cb([]);}},
     runtime:{sendMessage(msg,cb){cb({removed:true});}},
-    permissions:{contains(q,cb){cb(false);},request(q,cb){cb(true);}}
+    permissions:{onAdded:event(),onRemoved:event(),contains(q,cb){cb(false);},request(q,cb){cb(true);}}
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','browser',kind,'popup.js'),'utf8'),{document,chrome});
   const box = nodes.capture;
@@ -157,6 +175,17 @@ for (const kind of ['chromium','firefox']) {
   chrome.permissions.request = (q,cb) => cb(false);
   box.checked = true;
   box.change();
+  assert.equal(box.checked,false);
+  chrome.permissions.contains = (_,cb) => cb(true);
+  chrome.permissions.onAdded.fire({permissions:['downloads']});
+  assert.equal(box.checked,true);
+  chrome.runtime.sendMessage = (_,cb) => cb({busy:true});
+  box.checked = false;
+  box.change();
+  assert.equal(box.checked,true);
+  assert.match(nodes['capture-state'].textContent,/đang chờ/);
+  chrome.permissions.contains = (_,cb) => cb(false);
+  chrome.permissions.onRemoved.fire({permissions:['downloads']});
   assert.equal(box.checked,false);
   console.log(kind,'capture switch OK');
 }

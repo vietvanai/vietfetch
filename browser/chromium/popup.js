@@ -101,7 +101,23 @@ if (toggle && chrome.permissions) {
       ? 'Đang bật · Xác nhận trong VietFetch hoặc chọn Dùng trình duyệt.'
       : 'Đang tắt · Chỉ bật khi đã kết nối VietFetch. Liên kết HTTP(S) sẽ được gửi tới ứng dụng.';
   }
-  chrome.permissions.contains(permission, enabled => display(Boolean(enabled)));
+  function sync(message = '') {
+    chrome.permissions.contains(permission, enabled => {
+      if (chrome.runtime.lastError) {
+        toggle.disabled = true;
+        note.textContent = 'Không đọc được quyền tải xuống. Hãy mở lại tiện ích.';
+        return;
+      }
+      display(Boolean(enabled));
+      if (message && enabled) note.textContent = message;
+    });
+  }
+  sync();
+  function permissionChanged(change) {
+    if (change.permissions?.includes('downloads')) sync();
+  }
+  chrome.permissions.onAdded.addListener(permissionChanged);
+  chrome.permissions.onRemoved.addListener(permissionChanged);
   toggle.addEventListener('change', () => {
     toggle.disabled = true;
     if (toggle.checked) {
@@ -113,9 +129,9 @@ if (toggle && chrome.permissions) {
     } else {
       chrome.runtime.sendMessage({action:'disableCapture'}, reply => {
         const failed = chrome.runtime.lastError;
-        display(!reply?.removed);
-        if (reply?.busy) note.textContent = 'Hãy xử lý các lượt đang chờ trong VietFetch trước khi tắt.';
-        else if (failed || !reply?.removed) note.textContent = 'Chưa thể tắt. Hãy kiểm tra quyền tiện ích.';
+        if (reply?.busy) sync('Hãy xử lý các lượt đang chờ trong VietFetch trước khi tắt.');
+        else if (failed || !reply?.removed) sync('Chưa thể tắt. Hãy kiểm tra quyền tiện ích.');
+        else display(false);
       });
     }
   });

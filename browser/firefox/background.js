@@ -23,6 +23,8 @@ chrome.contextMenus.onClicked.addListener(info => {
 
 // Optional downloads permission is the user's capture switch. No history scan.
 const pending = new Map();
+let disabling = false;
+let permissionEpoch = 0;
 function pausedTransfer(item) {
   // Firefox can report a paused transfer as interrupted.
   return item?.paused === true && (item.state === 'in_progress' ||
@@ -54,6 +56,8 @@ function inspect(id, callback) {
 // a terminal cancellation. Wait briefly for real progress, then revalidate.
 const starting = new Map();
 function capture(item) {
+  if (disabling) return;
+  const epoch = permissionEpoch;
   if (!eligible(item) || item.paused || starting.has(item.id) || pending.has(item.id) ||
       starting.size + pending.size >= 8) return;
   const id = item.id;
@@ -70,7 +74,7 @@ function capture(item) {
         return;
       }
       chrome.permissions.contains({permissions:['downloads']}, enabled => {
-        if (!starting.delete(id) || !enabled || chrome.runtime.lastError) return;
+        if (!starting.delete(id) || !enabled || chrome.runtime.lastError || disabling || epoch !== permissionEpoch) return;
         beginCapture(latest);
       });
     });
@@ -152,11 +156,21 @@ registerCapture();
 chrome.permissions.onAdded.addListener(registerCapture);
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || message?.action !== 'disableCapture') return;
+  if (pending.size || disabling) { respond({busy:true}); return; }
+  disabling = true;
+  permissionEpoch++;
   for (const timer of starting.values()) clearTimeout(timer);
   starting.clear();
-  if (pending.size) { respond({busy:true}); return; }
-  chrome.permissions.remove({permissions:['downloads']}, removed => {
-    respond({removed: !chrome.runtime.lastError && removed});
-  });
+  const finish = removed => {
+    disabling = false;
+    respond({removed});
+  };
+  try {
+    chrome.permissions.remove({permissions:['downloads']}, removed => {
+      finish(!chrome.runtime.lastError && Boolean(removed));
+    });
+  } catch (_) {
+    finish(false);
+  }
   return true;
 });

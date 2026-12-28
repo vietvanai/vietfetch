@@ -91,8 +91,8 @@ Tiện ích đợi lượt tải bắt đầu nhận dữ liệu trước khi y�
 
 ## 4. Sử dụng và QA thủ công
 
-1. Mở popup VietFetch, chọn **Check connection**. App mở và đã bật handoff mới có trạng thái Connected. Nếu chưa bật hoặc host không đăng ký đúng, hiển thị lỗi.
-2. Nhập URL HTTP(S) trực tiếp, hoặc nhấp chuột phải một hyperlink → Send link to VietFetch. Không can thiệp trình tải mặc định, không trích xuất cookie, không capture request headers. Một số link yêu cầu phiên đăng nhập sẽ không tải được; không vượt qua kiểm soát truy cập.
+1. Mở tiện ích VietFetch, chọn **Kiểm tra kết nối**. Trạng thái **Đã kết nối** xuất hiện khi ứng dụng đang mở và đã bật tiếp nhận. Nếu chưa bật hoặc host không đăng ký đúng, hiển thị lỗi.
+2. Nhập URL HTTP(S) trực tiếp, hoặc nhấp chuột phải liên kết rồi chọn **Gửi liên kết đến VietFetch**. Chế độ thủ công giữ nguyên trình tải mặc định, không trích xuất cookie, không capture request headers. Một số link yêu cầu phiên đăng nhập sẽ không tải được; không vượt qua kiểm soát truy cập.
 3. Trong desktop, kiểm tra URL và chọn đích, có thể nhập SHA-256 kỳ vọng, chọn **Thêm và tải** hoặc **Chỉ thêm**. Cancel không tạo job hay gửi request tải. Kiểm tra kết quả file với checksum nguồn tin cậy nếu có.
 4. Thử tắt tiếp nhận; gửi lại URL phải bị từ chối. Đóng app và thử ping; không được tự mở app. Kiểm thử đường dẫn dài, profile khác, link có query, cửa sổ nhỏ, dark mode, macOS Apple Silicon/Intel và Windows x64/arm64 trước phát hành chính thức.
 
@@ -115,6 +115,12 @@ Native host xử lý ping, offer, offer_many và capture theo schema, tối đa 
 - Chrome Native Messaging: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
 - Firefox Native messaging: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging
 - Microsoft Edge Native messaging: https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging
+
+## Kiểm tra quyền tải xuống
+
+Trên hồ sơ thử mới, mở tiện ích, bật **Tự động bắt lượt tải** rồi từ chối cấp quyền. Công tắc phải trở về trạng thái tắt. Tải một tệp kiểm thử và xác nhận chỉ trình duyệt lưu tệp. Sau đó cấp quyền và mở lại tiện ích. Khi một lượt tải đang chờ xác nhận, thử tắt công tắc. Tiện ích phải yêu cầu xử lý lượt đang chờ. Chọn **Dùng trình duyệt**, tắt công tắc và kiểm tra lại bằng một lượt tải mới.
+
+Quy trình **VietFetch optional download permission** kiểm tra chuỗi thao tác này trên Chrome for Testing trong màn hình Linux riêng. Quy trình dùng mã tiện ích nguyên bản và đối chiếu từng byte tệp mẫu. Cần kiểm tra hộp thoại quyền theo từng trình duyệt và hệ điều hành trước khi phát hành.
 
 ## Kiểm thử tích hợp trên Linux
 

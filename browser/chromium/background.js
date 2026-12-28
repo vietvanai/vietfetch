@@ -23,6 +23,8 @@ chrome.contextMenus.onClicked.addListener(info => {
 
 // Optional downloads permission is the user's capture switch. No history scan.
 const pending = new Map();
+let disabling = false;
+let permissionEpoch = 0;
 function pausedTransfer(item) {
   // Chromium may retain paused=true after terminal cancellation.
   return item?.paused === true && item.state === 'in_progress';
@@ -50,8 +52,10 @@ function inspect(id, callback) {
 }
 
 function capture(item) {
+  if (disabling) return;
+  const epoch = permissionEpoch;
   chrome.permissions.contains({permissions:['downloads']}, enabled => {
-    if (enabled && !chrome.runtime.lastError) beginCapture(item);
+    if (enabled && !chrome.runtime.lastError && !disabling && epoch === permissionEpoch) beginCapture(item);
   });
 }
 
@@ -122,9 +126,19 @@ registerCapture();
 chrome.permissions.onAdded.addListener(registerCapture);
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || message?.action !== 'disableCapture') return;
-  if (pending.size) { respond({busy:true}); return; }
-  chrome.permissions.remove({permissions:['downloads']}, removed => {
-    respond({removed: !chrome.runtime.lastError && removed});
-  });
+  if (pending.size || disabling) { respond({busy:true}); return; }
+  disabling = true;
+  permissionEpoch++;
+  const finish = removed => {
+    disabling = false;
+    respond({removed});
+  };
+  try {
+    chrome.permissions.remove({permissions:['downloads']}, removed => {
+      finish(!chrome.runtime.lastError && Boolean(removed));
+    });
+  } catch (_) {
+    finish(false);
+  }
   return true;
 });
