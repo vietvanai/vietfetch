@@ -1,5 +1,7 @@
-"""Linux integration test for the installed browser binary. Run under Xvfb in CI."""
+"""Real downloads on Linux (Xvfb) and disposable GitHub-hosted macOS runners."""
 import argparse
+from contextlib import ExitStack
+import socketserver
 import json
 import os
 from pathlib import Path
@@ -72,7 +74,13 @@ def wait_for(check, message, duration=30):
     raise AssertionError(message)
 
 
-def run(kind, binary, tmp):
+class FixtureServer(ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+def run(kind, binary, tmp, packaged, cleanup):
     # Isolate the OS registration, browser profile and download directory.
     home = tmp/'home'
     (home/'Downloads').mkdir(parents=True)
@@ -80,7 +88,16 @@ def run(kind, binary, tmp):
     data = home/'.local/share'
     state = data/'FlowDown'
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data))
-    server = ThreadingHTTPServer(('127.0.0.1',0), Handler)
+    mac = sys.platform == 'darwin'
+    if mac:
+        if not packaged or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+            raise RuntimeError('Requires a disposable macOS runner with a built host')
+        from flowdown.storage import app_data
+        state = app_data()
+        if state.exists():
+            raise RuntimeError('Test requires an empty runner library')
+        env = os.environ.copy()
+    server = FixtureServer(('127.0.0.1',0), Handler)
     server.results = set()
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}'
@@ -124,19 +141,30 @@ def run(kind, binary, tmp):
   });
 })();
 """ % json.dumps(base))
-    host = tmp/'native-host'
-    import shlex
-    host.write_text('#!/bin/sh\nexec '+shlex.join([sys.executable,str(ROOT/'launch_host.py')])+' "$@"\n')
-    host.chmod(0o700)
-    descriptor, _ = location(kind,platform='linux',home=home,config=config)
-    descriptor.parent.mkdir(parents=True, exist_ok=True)
-    descriptor.write_text(json.dumps(manifest(kind,host)))
+    if mac:
+        cmd = [str(packaged.resolve()), '--register-browser', kind]
+        descriptor, _ = location(kind)
+        if descriptor.exists():
+            raise RuntimeError('Registration already exists')
+        subprocess.run(cmd + ['--apply'], check=True)
+        cleanup.callback(subprocess.run, cmd + ['--remove', '--apply'], check=True)
+    else:
+        host = tmp/'native-host'
+        import shlex
+        host.write_text('#!/bin/sh\nexec '+shlex.join([sys.executable,str(ROOT/'launch_host.py')])+' "$@"\n')
+        host.chmod(0o700)
+        descriptor, _ = location(kind,platform='linux',home=home,config=config)
+        descriptor.parent.mkdir(parents=True, exist_ok=True)
+        descriptor.write_text(json.dumps(manifest(kind,host)))
     if firefox:
         command = ['web-ext','run','--firefox',binary,'--source-dir',str(extension),'--no-reload',
-                   '--pref=browser.download.useDownloadDir=true','--pref=browser.download.folderList=1',
+                   '--pref=browser.download.useDownloadDir=true','--pref=browser.download.folderList=2',
+                   '--pref=browser.download.dir='+str(home/'Downloads'),
                    '--pref=browser.helperApps.neverAsk.saveToDisk=application/octet-stream']
     else:
         profile = descriptor.parent.parent
+        if mac and (profile/'Default').exists():
+            raise RuntimeError('Refusing an existing browser profile')
         defaults = profile/'Default'
         defaults.mkdir(exist_ok=True)
         (defaults/'Preferences').write_text(json.dumps({'download':{
@@ -175,6 +203,8 @@ def run(kind, binary, tmp):
         fallback = home/'Downloads'/'vietfetch-decline.bin'
         wait_for(fallback.is_file,'Browser output missing',5)
         assert fallback.read_bytes()==DATA
+        outputs = sorted(x.name for x in (home/'Downloads').iterdir() if x.is_file())
+        assert outputs == [fallback.name], outputs
         assert len(engine.list())==1
         print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed; manual cancel respected')
     finally:
@@ -192,6 +222,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('browser',choices=['chrome','edge','brave','firefox'])
     parser.add_argument('binary')
+    parser.add_argument('--host',type=Path)
     args=parser.parse_args()
-    with tempfile.TemporaryDirectory() as folder:
-        run(args.browser,args.binary,Path(folder))
+    with tempfile.TemporaryDirectory() as folder, ExitStack() as cleanup:
+        run(args.browser,args.binary,Path(folder),args.host,cleanup)

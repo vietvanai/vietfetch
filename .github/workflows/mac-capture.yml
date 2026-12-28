@@ -1,0 +1,66 @@
+name: VietFetch macOS capture
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/remember-appearance, main]
+    paths:
+      - '.github/workflows/mac-capture.yml'
+      - 'tools/browser_check.py'
+      - 'tools/register_browser.py'
+      - 'browser/**'
+      - 'flowdown/browser_bridge.py'
+      - 'flowdown/native_host.py'
+      - 'launch_host.py'
+permissions:
+  contents: read
+concurrency:
+  group: capture-mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]
+        browser: [edge, brave, firefox]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 16
+    env:
+      TARGET_ARCH: ${{ matrix.os == 'macos-26' && 'arm64' || 'x64' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ env.TARGET_ARCH }}
+      - name: Verify native system and browser
+        run: |
+          python tools/check_target.py
+          case "${{ matrix.browser }}" in
+            edge) app="Microsoft Edge"; cask=microsoft-edge ;;
+            brave) app="Brave Browser"; cask=brave-browser ;;
+            firefox) app=Firefox; cask=firefox ;;
+          esac
+          bundle="/Applications/$app.app"
+          if [[ ! -d "$bundle" ]]; then brew install --cask "$cask"; fi
+          info="$bundle/Contents/Info.plist"
+          bin="$bundle/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$info")"
+          echo "$bin version $(plutil -extract CFBundleShortVersionString raw "$info")"
+          lipo -archs "$bin"
+          lipo "$bin" -verify_arch "$(uname -m)"
+          echo "VF_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Install Firefox extension test driver
+        if: matrix.browser == 'firefox'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/web-ext" web-ext@8
+          echo "$RUNNER_TEMP/web-ext/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Build native messaging host
+        run: |
+          python -m pip install pyinstaller==6.12.0
+          python -m PyInstaller --console --onedir --name VietFetchHost \
+            --add-data browser/chromium/manifest.json:browser/chromium \
+            --add-data browser/firefox/manifest.json:browser/firefox launch_host.py
+      - name: Verify acceptance, fallback and cancellation with real downloads
+        run: python -u tools/browser_check.py "${{ matrix.browser }}" "$VF_BIN" --host dist/VietFetchHost/VietFetchHost
