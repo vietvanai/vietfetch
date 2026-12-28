@@ -25,6 +25,12 @@ DATA = bytes(range(256)) * 16384
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == '/manual-ready':
+            ready = self.server.manual_ready.wait(45)
+            self.send_response(204 if ready else 408)
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+            return
         if self.path.startswith('/result/'):
             self.server.results.add(self.path)
             self.send_response(204)
@@ -99,6 +105,7 @@ def run(kind, binary, tmp, packaged, cleanup):
         env = os.environ.copy()
     server = FixtureServer(('127.0.0.1',0), Handler)
     server.results = set()
+    server.manual_ready = threading.Event()
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}'
     extension = tmp/'extension'
@@ -123,7 +130,10 @@ def run(kind, binary, tmp, packaged, cleanup):
       const key = row.url.slice(base.length+1);
       if (key === 'manual' && row.paused && !manualStarted) {
         manualStarted = true;
-        setTimeout(() => chrome.downloads.cancel(row.id), 1800);
+        fetch(base+'/manual-ready').then(r => {
+          if (r.ok) chrome.downloads.cancel(row.id);
+          else report('manual-timeout');
+        }).catch(() => report('manual-network-error'));
       }
       const error = row.error || delta.error?.current || 'none';
       report(key+'-'+row.state+'-'+(row.paused?'paused':'active')+'-'+error);
@@ -133,12 +143,19 @@ def run(kind, binary, tmp, packaged, cleanup):
       if (row.state === 'complete') report(key+'-complete');
     });
   });
-  chrome.runtime.onInstalled.addListener(() => {
+  function start() {
     report('installed');
-    chrome.tabs.create({url:base+'/page/accept'});
-    chrome.tabs.create({url:base+'/page/decline'});
-    chrome.tabs.create({url:base+'/page/manual'});
-  });
+    chrome.runtime.sendNativeMessage('com.vietfetch.handoff', {v:1,action:'ping'}, reply => {
+      const error = chrome.runtime.lastError;
+      if (error) return report('ping-error-'+encodeURIComponent(error.message));
+      report('ping-'+reply.code);
+      if (reply.code !== 'ready') return;
+      for (const path of ['accept','decline','manual']) chrome.tabs.create({url:base+'/page/'+path});
+    });
+  }
+  if (typeof browser !== 'undefined' && chrome.runtime.getManifest().manifest_version === 2)
+    setTimeout(start, 1000);
+  else chrome.runtime.onInstalled.addListener(start);
 })();
 """ % json.dumps(base))
     if mac:
@@ -157,6 +174,8 @@ def run(kind, binary, tmp, packaged, cleanup):
         descriptor.parent.mkdir(parents=True, exist_ok=True)
         descriptor.write_text(json.dumps(manifest(kind,host)))
     if firefox:
+        if mac:
+            env['MOZ_HEADLESS'] = '1'
         command = ['web-ext','run','--firefox',binary,'--source-dir',str(extension),'--no-reload',
                    '--pref=browser.download.useDownloadDir=true','--pref=browser.download.folderList=2',
                    '--pref=browser.download.dir='+str(home/'Downloads'),
@@ -175,12 +194,16 @@ def run(kind, binary, tmp, packaged, cleanup):
     bridge = BrowserBridge(state)
     proc = subprocess.Popen(command,env=env,start_new_session=True)
     try:
-        wait_for(lambda: '/result/installed' in server.results,'Extension did not load')
+        wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
+        wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
+                 'Host did not answer',45)
+        assert '/result/ping-ready' in server.results, sorted(server.results)
         received = set()
         target = tmp/'accepted.bin'
         manual = None
         for _ in range(3):
-            item = wait_for(bridge.take,'No capture from browser')
+            item = wait_for(bridge.take,'No capture from browser',60)
+            print('Captured:', item.url.removeprefix(base), flush=True)
             assert isinstance(item,Capture) and item.url in (base+'/accept',base+'/decline',base+'/manual')
             assert item.url not in received
             received.add(item.url)
@@ -188,6 +211,7 @@ def run(kind, binary, tmp, packaged, cleanup):
                 assert item.commit(lambda: engine.add(item.url,target))
             elif item.url.endswith('/manual'):
                 manual = item
+                server.manual_ready.set()
             else:
                 item.decline()
         assert manual is not None
