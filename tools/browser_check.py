@@ -120,6 +120,13 @@ def run(kind, binary, tmp, packaged, cleanup):
         out.write("""
 ;(() => {
   const base = %s;
+  const sequential = %s;
+  const started = new Set();
+  function download(key) {
+    if (started.has(key)) return;
+    started.add(key);
+    chrome.tabs.create({url:base+'/page/'+key});
+  }
   let manualStarted = false;
   const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
   chrome.downloads.onChanged.addListener(delta => {
@@ -139,7 +146,11 @@ def run(kind, binary, tmp, packaged, cleanup):
       report(key+'-'+row.state+'-'+(row.paused?'paused':'active')+'-'+error);
       // Chromium may keep paused=true on terminal cancellation.
       if (row.state === 'interrupted' && error === 'USER_CANCELED' &&
-          (!row.paused || !row.canResume)) report(key+'-cancelled');
+          (!row.paused || !row.canResume)) {
+        report(key+'-cancelled');
+        if (sequential && key === 'accept') download('decline');
+      }
+      if (sequential && key === 'decline' && row.state === 'complete') download('manual');
       if (row.state === 'complete') report(key+'-complete');
     });
   });
@@ -150,14 +161,15 @@ def run(kind, binary, tmp, packaged, cleanup):
       if (error) return report('ping-error-'+encodeURIComponent(error.message));
       report('ping-'+reply.code);
       if (reply.code !== 'ready') return;
-      for (const path of ['accept','decline','manual']) chrome.tabs.create({url:base+'/page/'+path});
+      download('accept');
+      if (!sequential) { download('decline'); download('manual'); }
     });
   }
   if (typeof browser !== 'undefined' && chrome.runtime.getManifest().manifest_version === 2)
     setTimeout(start, 1000);
   else chrome.runtime.onInstalled.addListener(start);
 })();
-""" % json.dumps(base))
+""" % (json.dumps(base), json.dumps(mac and firefox)))
     if mac:
         cmd = [str(packaged.resolve()), '--register-browser', kind]
         descriptor, _ = location(kind)
@@ -165,6 +177,16 @@ def run(kind, binary, tmp, packaged, cleanup):
             raise RuntimeError('Registration already exists')
         subprocess.run(cmd + ['--apply'], check=True)
         cleanup.callback(subprocess.run, cmd + ['--remove', '--apply'], check=True)
+        if kind == 'brave':
+            # Check Brave's Chromium-compatible lookup on an empty CI machine.
+            chrome, _ = location('chrome')
+            if chrome.exists():
+                raise RuntimeError('Chrome registration already exists')
+            compat = [str(packaged.resolve()), '--register-browser', 'chrome']
+            subprocess.run(compat + ['--apply'], check=True)
+            cleanup.callback(subprocess.run, compat + ['--remove','--apply'], check=True)
+            for probe in (descriptor, chrome):
+                os.utime(probe, (1000000, probe.stat().st_mtime))
     else:
         host = tmp/'native-host'
         import shlex
@@ -190,6 +212,8 @@ def run(kind, binary, tmp, packaged, cleanup):
             'prompt_for_download':False,'default_directory':str(home/'Downloads')}}))
         command = [binary, '--user-data-dir='+str(profile),'--load-extension='+str(extension),
                    '--no-first-run','--no-default-browser-check','about:blank']
+    if mac and kind == 'brave':
+        command += ['--enable-logging=stderr', '--vmodule=native_message*=2']
     engine = Engine(state)
     bridge = BrowserBridge(state)
     proc = subprocess.Popen(command,env=env,start_new_session=True)
@@ -197,6 +221,9 @@ def run(kind, binary, tmp, packaged, cleanup):
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
+        if mac and kind == 'brave':
+            for probe in (descriptor, chrome):
+                print('Lookup:', probe, probe.stat().st_atime if probe.exists() else 'absent')
         assert '/result/ping-ready' in server.results, sorted(server.results)
         received = set()
         target = tmp/'accepted.bin'
