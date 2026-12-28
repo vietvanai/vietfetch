@@ -3,7 +3,14 @@ on:
   workflow_dispatch:
   push:
     branches: [feat/remember-appearance]
-    paths: ['.github/workflows/vietfetch-browser-check.yml', 'tools/browser_check.py']
+    paths:
+      - '.github/workflows/vietfetch-browser-check.yml'
+      - 'tools/browser_check.py'
+      - 'tools/register_browser.py'
+      - 'browser/**'
+      - 'flowdown/native_host.py'
+      - 'flowdown/browser_bridge.py'
+      - 'launch_host.py'
 permissions:
   contents: read
 jobs:

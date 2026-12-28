@@ -1,6 +1,6 @@
 # VietFetch 0.9.0 — Native preview acceptance checklist
 
-This is a release gate, not a declaration that Windows/macOS builds exist. Run in a disposable test account or test machine with backed-up data and authorized HTTP fixtures. Preserve logs and checksums. No gate is waived by Linux test counts.
+Revalidate every gate for the exact commit being distributed. Run in a disposable test account or test machine with backed-up data and authorized HTTP fixtures. Preserve logs and checksums. No gate is waived by Linux test counts.
 
 | Gate | Windows 10/11 x64 | macOS 13+ Apple Silicon | macOS Intel | Evidence required |
 |---|---|---|---|---|
@@ -13,10 +13,10 @@ This is a release gate, not a declaration that Windows/macOS builds exist. Run i
 | Native browser profile: Chrome/Edge/Brave/Firefox | Pending | Pending | Pending | register, send, review, cancel, download, unregister |
 | TLS/CDN and network interruptions | Pending | Pending | Pending | validator, retry, no credential exposure |
 | DPI, zoom, compact layout, keyboard, high contrast | Pending | Pending | Pending | screenshots and manual test log |
-| Tray, notifications, explicit credential vault | Not implemented | Not implemented | Not implemented | target platform integration and permission QA |
+| Tray, notifications, explicit credential vault | Pending | Pending | Pending | target platform integration and permission QA |
 | Signed install/update/uninstall | Pending | Pending | Pending | signed binaries, Windows signing, macOS signing/notarization, rollback |
 
-Windows ARM64 is a proposed separate target; do not claim support without native packaging and testing. CI currently uses windows-latest and macos-latest; actual runner architecture and OS are recorded in the smoke report, not assumed. Intel/macOS 13 and Windows ARM64 need explicit runners/devices. Do not publish or advertise these as supported yet.
+Windows ARM64 is a proposed separate target; do not claim support without native packaging and testing. The smoke report records the actual architecture and OS. macOS 13 and Windows ARM64 need separate devices. Do not publish or advertise these as supported yet.
 
 ## Build on a native machine
 
@@ -29,8 +29,8 @@ Windows ARM64 is a proposed separate target; do not claim support without native
 ## Release-critical caveats
 
 - Recovery journal covers process interruption around publication. Actual power loss, controller caches, database disk-full and cross-filesystem/unsupported hard-link cases still need hardware/native testing. Startup recovery can hash a large file synchronously; no guarantee of instant startup.
-- The reference implementation is Python/Tkinter, not the planned Rust/Tauri product. System tray, native credential vault, recurring schedules, release update service and Safari are not implemented. No public beta until native acceptance.
+- The reference implementation is Python/Tkinter, not the planned Rust/Tauri product. Check tray behavior, OS credential storage, recurring schedules and update consent on client devices. Safari remains unsupported. No public beta until native acceptance.
 
 ## Release-engineering update
 
-See GITHUB_RELEASE_SETUP.md. CI now explicitly targets windows-2022 (x64), macos-15 (arm64), and macos-15-intel (x64). The workflow includes GUI tests, stale-smoke and executable hash gates, unsigned setup/portable/DMG generation, and a separate hosted-runner package smoke. These are configured, not executed. No MSI, signing or public release. A successful CI run must still be followed by client-device checks and signed installer acceptance.
+Use the native preview workflow for Windows x64, macOS 26 ARM64 and macOS 15 Intel. Verify the SHA-256 manifest and package report from each job. Check the separate macOS capture workflow on the same commit. Edge, Brave and Firefox must each pass acceptance, fallback and manual cancellation. The test uses the packaged console host and a temporary extension with download permission pre-granted. Test permission prompts and the installed desktop UI separately on a clean profile. Preserve the evidence before artifacts expire.

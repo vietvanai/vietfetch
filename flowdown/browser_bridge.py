@@ -18,7 +18,7 @@ import time
 import stat
 import tempfile
 import threading
-from multiprocessing.connection import Client, Listener
+from multiprocessing.connection import Client, Listener, wait
 from pathlib import Path
 from .engine import DownloadError, validate_url
 
@@ -162,7 +162,7 @@ def read_ipc(conn, family, timeout):
         return exact(size)
 
 
-def forward(data_dir, message):
+def forward(data_dir, message, *, browser_input=None):
     """Called by one-shot browser host. All errors map to secret-free codes."""
     try:
         message = request(message)
@@ -172,7 +172,15 @@ def forward(data_dir, message):
         d = _descriptor(data_dir)
         with Client(d['address'], family=d['family']) as conn:
             conn.send_bytes(encode({'token': d['token'], 'request': message}))
-            result = decode(read_ipc(conn,d['family'],100 if message['action']=='capture' else 2))
+            timeout = 100 if message['action'] == 'capture' else 2
+            if browser_input is not None and message['action'] == 'capture':
+                # One request per port. EOF or extra input invalidates the offer.
+                # Closing this IPC connection also dismisses the desktop prompt.
+                ready = wait([conn, browser_input], timeout)
+                if browser_input in ready or conn not in ready:
+                    return response('declined')
+                timeout = 2
+            result = decode(read_ipc(conn, d['family'], timeout))
             if type(result) is not dict or result.get('code') not in ('accepted', 'declined', 'ready', 'queued', 'busy', 'disabled', 'invalid_request', 'unauthorized'):
                 return response('unavailable')
             return response(result['code'])

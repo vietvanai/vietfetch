@@ -115,6 +115,16 @@ for (const kind of ['chromium','firefox']) {
   assert.equal(timers.size,0);
   port.onMessage.fire({ok:true,code:'accepted'});
   assert.deepEqual(actions.splice(0),['pause','capture']);
+  if (kind === 'chromium') {
+    // The search snapshot can lag behind a cancellation notification.
+    for (const delta of [{error:{current:'USER_CANCELED'}},{state:{current:'interrupted'}}]) {
+      const stale = start();
+      downloads.onChanged.fire({id:stale.id,...delta});
+      assert.equal(timers.size,0);
+      port.onMessage.fire({ok:true,code:'accepted'});
+      assert.deepEqual(actions.splice(0),['pause','capture']);
+    }
+  }
   fail=true;
   start();
   assert.deepEqual(actions.splice(0),['pause','resume']);

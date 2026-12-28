@@ -1,3 +1,4 @@
+import os
 import queue
 import threading
 import unittest
@@ -57,6 +58,39 @@ class CaptureTests(unittest.TestCase):
                        dict(cookie='x'),dict(name='x'*161)):
             with self.assertRaises((ValueError,DownloadError)):
                 request(dict(self.msg,**fields))
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX native host pipes')
+    def test_browser_eof_revokes_offer_before_host_process_exits(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from io import BytesIO
+        from multiprocessing.connection import Listener, Client
+        from unittest.mock import patch
+        from flowdown.native_host import write_message, serve
+
+        b = self.bridge
+        b.family = 'AF_INET'
+        with Listener(('127.0.0.1',0),family=b.family) as listener:
+            b.listener = listener
+            descriptor = dict(family=b.family,address=listener.address,token=b.token)
+            worker = threading.Thread(target=b._serve,daemon=True)
+            worker.start()
+            try:
+                read, write = os.pipe()
+                with patch('flowdown.browser_bridge._descriptor',return_value=descriptor), \
+                     ThreadPoolExecutor(1) as pool, os.fdopen(read,'rb') as source:
+                    with os.fdopen(write,'wb') as browser:
+                        write_message(browser,self.msg)
+                        result = pool.submit(serve,source,BytesIO(),None)
+                        item = b.inbox.get(timeout=3)
+                        self.assertTrue(item.pending())
+                    result.result(timeout=3)
+                    self.assertTrue(item.done.wait(3))
+                    self.assertIsNone(item.commit(lambda: 'unexpected'))
+            finally:
+                b.stop.set()
+                with Client(listener.address,family=b.family):
+                    pass
+                worker.join(timeout=2)
 
     def test_native_host_waits_without_blocking_ping(self):
         # Exercise framed native messaging and real concurrent connections using

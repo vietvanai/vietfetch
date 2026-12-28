@@ -24,9 +24,8 @@ chrome.contextMenus.onClicked.addListener(info => {
 // Optional downloads permission is the user's capture switch. No history scan.
 const pending = new Map();
 function pausedTransfer(item) {
-  // Firefox can report a paused transfer as interrupted.
-  return item?.paused === true && (item.state === 'in_progress' ||
-    (item.state === 'interrupted' && item.canResume !== false));
+  // Chromium may retain paused=true after terminal cancellation.
+  return item?.paused === true && item.state === 'in_progress';
 }
 
 function eligible(item) {
@@ -105,12 +104,9 @@ function beginCapture(item) {
 
 function changed(delta) {
   if (!pending.has(delta.id)) return;
-  if (delta.state?.current === 'interrupted' && delta.paused?.current !== false) {
-    const finish = pending.get(delta.id);
-    inspect(delta.id, item => {
-      if (item && item.state === 'interrupted' && !pausedTransfer(item)) finish(false, true);
-    });
-  } else if (delta.paused?.current === false || delta.state?.current === 'complete') {
+  // Do not wait for downloads.search: it can still return the old paused row.
+  if (delta.state?.current === 'interrupted' || delta.error?.current === 'USER_CANCELED' ||
+      delta.paused?.current === false || delta.state?.current === 'complete') {
     pending.get(delta.id)?.(false, true);
   } else if (delta.danger && delta.danger.current !== 'safe') {
     pending.get(delta.id)?.(false);
