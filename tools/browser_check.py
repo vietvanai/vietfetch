@@ -120,7 +120,6 @@ def run(kind, binary, tmp, packaged, cleanup):
         out.write("""
 ;(() => {
   const base = %s;
-  const sequential = %s;
   const started = new Set();
   function download(key) {
     if (started.has(key)) return;
@@ -148,9 +147,7 @@ def run(kind, binary, tmp, packaged, cleanup):
       if (row.state === 'interrupted' && error === 'USER_CANCELED' &&
           (!row.paused || !row.canResume)) {
         report(key+'-cancelled');
-        if (sequential && key === 'accept') download('decline');
       }
-      if (sequential && key === 'decline' && row.state === 'complete') download('manual');
       if (row.state === 'complete') report(key+'-complete');
     });
   });
@@ -158,18 +155,19 @@ def run(kind, binary, tmp, packaged, cleanup):
     report('installed');
     chrome.runtime.sendNativeMessage('com.vietfetch.handoff', {v:1,action:'ping'}, reply => {
       const error = chrome.runtime.lastError;
-      if (error) return report('ping-error-'+encodeURIComponent(error.message));
+      if (error) return report('ping-error');
       report('ping-'+reply.code);
       if (reply.code !== 'ready') return;
       download('accept');
-      if (!sequential) { download('decline'); download('manual'); }
+      download('decline');
+      download('manual');
     });
   }
   if (typeof browser !== 'undefined' && chrome.runtime.getManifest().manifest_version === 2)
     setTimeout(start, 1000);
   else chrome.runtime.onInstalled.addListener(start);
 })();
-""" % (json.dumps(base), json.dumps(mac and firefox)))
+""" % json.dumps(base))
     if mac:
         cmd = [str(packaged.resolve()), '--register-browser', kind]
         descriptor, _ = location(kind)
@@ -177,16 +175,6 @@ def run(kind, binary, tmp, packaged, cleanup):
             raise RuntimeError('Registration already exists')
         subprocess.run(cmd + ['--apply'], check=True)
         cleanup.callback(subprocess.run, cmd + ['--remove', '--apply'], check=True)
-        if kind == 'brave':
-            # Check Brave's Chromium-compatible lookup on an empty CI machine.
-            chrome, _ = location('chrome')
-            if chrome.exists():
-                raise RuntimeError('Chrome registration already exists')
-            compat = [str(packaged.resolve()), '--register-browser', 'chrome']
-            subprocess.run(compat + ['--apply'], check=True)
-            cleanup.callback(subprocess.run, compat + ['--remove','--apply'], check=True)
-            for probe in (descriptor, chrome):
-                os.utime(probe, (1000000, probe.stat().st_mtime))
     else:
         host = tmp/'native-host'
         import shlex
@@ -204,6 +192,10 @@ def run(kind, binary, tmp, packaged, cleanup):
                    '--pref=browser.helperApps.neverAsk.saveToDisk=application/octet-stream']
     else:
         profile = descriptor.parent.parent
+        if mac and kind == 'brave':
+            # Use Brave's own clean profile, distinct from the shared host path.
+            profile = Path.home()/'Library/Application Support/BraveSoftware/Brave-Browser'
+            profile.mkdir(parents=True, exist_ok=True)
         if mac and (profile/'Default').exists():
             raise RuntimeError('Refusing an existing browser profile')
         defaults = profile/'Default'
@@ -212,8 +204,6 @@ def run(kind, binary, tmp, packaged, cleanup):
             'prompt_for_download':False,'default_directory':str(home/'Downloads')}}))
         command = [binary, '--user-data-dir='+str(profile),'--load-extension='+str(extension),
                    '--no-first-run','--no-default-browser-check','about:blank']
-    if mac and kind == 'brave':
-        command += ['--enable-logging=stderr', '--vmodule=native_message*=2']
     engine = Engine(state)
     bridge = BrowserBridge(state)
     proc = subprocess.Popen(command,env=env,start_new_session=True)
@@ -221,9 +211,6 @@ def run(kind, binary, tmp, packaged, cleanup):
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
-        if mac and kind == 'brave':
-            for probe in (descriptor, chrome):
-                print('Lookup:', probe, probe.stat().st_atime if probe.exists() else 'absent')
         assert '/result/ping-ready' in server.results, sorted(server.results)
         received = set()
         target = tmp/'accepted.bin'

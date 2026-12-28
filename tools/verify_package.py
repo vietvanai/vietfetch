@@ -8,17 +8,20 @@ OUT=ROOT/'release-out'
 
 
 def verify_registration_preview(host):
-    paths = set()
+    paths = {}
     for browser in ('chrome', 'edge', 'brave', 'firefox'):
         command = [str(host), '--register-browser', browser]
         output = subprocess.run(command, capture_output=True, check=True, timeout=30).stdout
         result = json.loads(output)
         content = result['content']
         path = Path(result['manifest'])
-        if (result['apply'] or result['operation'] != 'register' or path in paths
+        shared = sys.platform == 'darwin' and browser == 'brave'
+        if shared and path != paths['chrome']:
+            raise RuntimeError('Brave did not use the macOS Chrome host directory.')
+        if (result['apply'] or result['operation'] != 'register' or (not shared and path in paths.values())
                 or Path(content['path']) != host.resolve()):
             raise RuntimeError(f'Bundled host registration preview failed for {browser}.')
-        paths.add(path)
+        paths[browser] = path
         allowed = {k: v for k, v in content.items() if k.startswith('allowed_')}
         expected = ({'allowed_extensions': ['handoff@vietfetch.local']} if browser == 'firefox'
                     else {'allowed_origins': ['chrome-extension://ckkboiobggcfgonlichhndcgfjoghban/']})

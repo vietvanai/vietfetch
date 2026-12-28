@@ -50,10 +50,32 @@ function inspect(id, callback) {
   } catch (_) { callback(null); }
 }
 
+// Firefox on macOS can turn a pause before the first bytes arrive into
+// a terminal cancellation. Wait briefly for real progress, then revalidate.
+const starting = new Map();
 function capture(item) {
-  chrome.permissions.contains({permissions:['downloads']}, enabled => {
-    if (enabled && !chrome.runtime.lastError) beginCapture(item);
-  });
+  if (!eligible(item) || item.paused || starting.has(item.id) || pending.has(item.id) ||
+      starting.size + pending.size >= 8) return;
+  const id = item.id;
+  let attempts = 0;
+  function check() {
+    if (!starting.has(id)) return;
+    inspect(id, latest => {
+      if (!starting.has(id)) return;
+      if (!eligible(latest) || latest.paused || latest.url !== item.url)
+        return starting.delete(id);
+      if (!(latest.bytesReceived > 0)) {
+        if (++attempts >= 15) return starting.delete(id);
+        starting.set(id, setTimeout(check, 100));
+        return;
+      }
+      chrome.permissions.contains({permissions:['downloads']}, enabled => {
+        if (!starting.delete(id) || !enabled || chrome.runtime.lastError) return;
+        beginCapture(latest);
+      });
+    });
+  }
+  starting.set(id, setTimeout(check, 250));
 }
 
 function beginCapture(item) {
@@ -104,6 +126,10 @@ function beginCapture(item) {
 }
 
 function changed(delta) {
+  if (starting.has(delta.id) && (delta.paused || delta.state || delta.danger)) {
+    clearTimeout(starting.get(delta.id));
+    starting.delete(delta.id);
+  }
   if (!pending.has(delta.id)) return;
   if (delta.state?.current === 'interrupted' && delta.paused?.current !== false) {
     const finish = pending.get(delta.id);
@@ -126,6 +152,8 @@ registerCapture();
 chrome.permissions.onAdded.addListener(registerCapture);
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || message?.action !== 'disableCapture') return;
+  for (const timer of starting.values()) clearTimeout(timer);
+  starting.clear();
   if (pending.size) { respond({busy:true}); return; }
   chrome.permissions.remove({permissions:['downloads']}, removed => {
     respond({removed: !chrome.runtime.lastError && removed});

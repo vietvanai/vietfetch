@@ -42,7 +42,7 @@ Chromium: bật Developer mode trong profile thử nghiệm, chọn Load unpacke
 
 ## 3. Native host registration
 
-Mỗi browser cần bản ghi native host riêng. Tên: `com.vietfetch.handoff`. Đăng ký dùng manifest allowlist ID cụ thể, không wildcard. Chạy đúng một lệnh tương ứng trình duyệt bạn muốn; lựa chọn `chrome`, `edge`, `brave`, `firefox` (hoặc `chromium` cho Linux preview). Lệnh mặc định chỉ in cấu hình; thêm `--apply` mới ghi file/registry per-user. Kiểm tra đường dẫn trước khi áp dụng. Nếu đã có cấu hình cùng tên khác, công cụ từ chối ghi đè; kiểm tra và gỡ bản cũ thủ công. Không chạy với quyền quản trị.
+Đăng ký từng trình duyệt bạn sử dụng. Tên: `com.vietfetch.handoff`. Đăng ký dùng manifest allowlist ID cụ thể, không wildcard. Chạy đúng một lệnh tương ứng trình duyệt bạn muốn; lựa chọn `chrome`, `edge`, `brave`, `firefox` (hoặc `chromium` cho Linux preview). Lệnh mặc định chỉ in cấu hình; thêm `--apply` mới ghi file/registry per-user. Kiểm tra đường dẫn trước khi áp dụng. Nếu đã có cấu hình cùng tên khác, công cụ từ chối ghi đè; kiểm tra và gỡ bản cũ thủ công. Không chạy với quyền quản trị.
 
 **macOS source preview** (từ root project; Python phải là interpreter còn tồn tại sau cài):
 
@@ -63,7 +63,7 @@ py -3 tools\register_browser.py chrome --host .\dist\VietFetchHost\VietFetchHost
 py -3 tools\register_browser.py chrome --host .\dist\VietFetchHost\VietFetchHost.exe --apply
 ```
 
-Giữ nguyên toàn bộ thư mục `dist/VietFetchHost` và thư viện đi kèm, không chuyển riêng EXE. Script ghi manifest riêng dưới thư mục dữ liệu và khóa `HKCU` NativeMessagingHosts trong các registry view; không cần HKLM. Nếu ID Chromium thực tế khác ID trong package, bổ sung `--extension-id <ID 32 ký tự>` vào lệnh preview/apply/remove. Firefox chỉ nhận đúng ID preview đi kèm. Đường dẫn manifest của Brave và Windows Registry thực tế còn cần kiểm tra trên máy đích; không báo PASS khi chỉ có cấu hình dự kiến. Với Chrome/Chromium profile có `--user-data-dir` khác mặc định, cần xác minh vị trí NativeMessagingHosts tương ứng; script dùng đường dẫn mặc định, không sửa các profile tùy ý.
+Giữ nguyên toàn bộ thư mục `dist/VietFetchHost` và thư viện đi kèm, không chuyển riêng EXE. Script ghi manifest riêng dưới thư mục dữ liệu và khóa `HKCU` NativeMessagingHosts trong các registry view; không cần HKLM. Nếu ID Chromium thực tế khác ID trong package, bổ sung `--extension-id <ID 32 ký tự>` vào lệnh preview/apply/remove. Firefox chỉ nhận đúng ID preview đi kèm. Trên Windows, kiểm tra kết nối từ chính trình duyệt sau khi đăng ký. Với Chrome/Chromium profile có `--user-data-dir` khác mặc định, cần xác minh vị trí NativeMessagingHosts tương ứng; script dùng đường dẫn mặc định, không sửa các profile tùy ý.
 
 **Gói native preview:** dùng console host có sẵn trong thư mục `VietFetchHost`. Lệnh đầu cho xem cấu hình. Chạy lại với `--apply` để đăng ký cho tài khoản hiện tại. Giữ nguyên thư mục chứa host sau khi đăng ký.
 
@@ -78,6 +78,16 @@ Giữ nguyên toàn bộ thư mục `dist/VietFetchHost` và thư viện đi kè
 ```
 
 Để gỡ đăng ký, dùng lại lệnh tương ứng với `--remove --apply` trước khi gỡ hoặc di chuyển gói. Có thể thay `chrome` bằng tên trình duyệt được hỗ trợ. Gói native đã kèm dữ liệu ID của tiện ích và dùng đường dẫn console host đang chạy.
+
+### Brave và Chrome trên macOS
+
+Từ thư mục chứa chương trình kết nối, chạy `./VietFetchHost/VietFetchHost --register-browser brave` để xem đường dẫn rồi thêm `--apply` để đăng ký. Brave đọc cấu hình trong `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`. Không cần cài Chrome. Nếu dùng cả hai trình duyệt, đăng ký thêm `chrome` với cùng đường dẫn chương trình và cùng ID tiện ích. Khi gỡ một đăng ký, VietFetch giữ tệp dùng chung cho trình duyệt còn lại. Để dừng tiếp nhận riêng trên một trình duyệt, tắt hoặc gỡ tiện ích trong trình duyệt đó.
+
+Nếu đã đăng ký Brave bằng bản cũ, dùng chương trình cũ với `--register-browser brave --remove --apply` trước khi chuyển sang bản này. Nếu có cấu hình Chrome cũ trỏ đến một chương trình khác, gỡ nó bằng bản đã tạo cấu hình trước khi đăng ký lại.
+
+### Firefox trên macOS
+
+Tiện ích đợi lượt tải bắt đầu nhận dữ liệu trước khi yêu cầu tạm dừng. Tệp nhỏ đã hoàn tất, lượt người dùng tự tạm dừng hoặc lượt chưa nhận được dữ liệu trong khoảng chờ ban đầu sẽ do Firefox xử lý.
 
 ## 4. Sử dụng và QA thủ công
 

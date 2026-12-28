@@ -43,11 +43,17 @@ for (const kind of ['chromium','firefox']) {
   const context = {chrome,URL,TextEncoder,setTimeout(fn){timers.set(fn,fn);return fn;},clearTimeout(fn){timers.delete(fn);}};
   vm.runInNewContext(read('background.js'),context);
   let seq = 0;
-  function start(fields={}) {
+  function tick() {
+    const fn = timers.keys().next().value;
+    timers.delete(fn);
+    fn();
+  }
+  function start(fields={}, wait=true) {
     const item = {id:++seq,url:'https://example.org/download?file=1',filename:'C:\\Folder\\test.zip',danger:'safe',
-                  state:'in_progress',paused:false,...fields};
+                  state:'in_progress',paused:false,bytesReceived:32768,...fields};
     items.set(item.id,item);
     downloads.onCreated.fire(item);
+    if (wait && kind === "firefox" && timers.size) tick();
     return item;
   }
   start();
@@ -58,6 +64,24 @@ for (const kind of ['chromium','firefox']) {
   for (const fields of [{incognito:true},{paused:true},{danger:'uncommon'},{state:'complete'},
     {url:'blob:https://example.org/id'},{url:'https://x:y@example.org/'},{byExtensionId:'other'}]) start(fields);
   assert.deepEqual(actions,[]);
+  if (kind === 'firefox') {
+    const early = start({bytesReceived:0});
+    assert.deepEqual(actions, []);
+    early.bytesReceived = 65536;
+    tick();
+    port.onMessage.fire({ok:false,code:'declined'});
+    assert.deepEqual(actions.splice(0), ['pause','capture','resume']);
+    const quick = start({},false);
+    quick.state = 'complete';
+    tick();
+    const stopped = start({},false);
+    downloads.onChanged.fire({id:stopped.id,paused:{current:true}});
+    assert.equal(timers.size,0);
+    start({bytesReceived:0});
+    for(let i=0;i<14;i++) tick();
+    assert.equal(timers.size,0);
+    assert.deepEqual(actions, []);
+  }
   const first = start();
   assert.deepEqual(actions,['pause','capture']);
   assert.equal(port.payload.name,'test.zip');
