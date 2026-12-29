@@ -4,6 +4,9 @@ const vm = require('node:vm');
 const path = require('node:path');
 for (const kind of ['chromium','firefox']) {
   const read = name => fs.readFileSync(path.join(__dirname, '..','browser',kind,name),'utf8');
+  assert.doesNotMatch(read('popup.css'), /<html|<!doctype/i);
+  assert.match(read('popup.css'), /#connection[.]ready/);
+  assert.match(read('popup.html'), /id="connection"/);
   const links = ['https://example.org/a.PDF#part','https://example.org/a.PDF','https://example.org/page',
     'https://a:b@example.org/secret.zip','blob:https://example.org/file.zip','https://example.org/get?x=1']
     .map(href => ({href, hasAttribute: key => key === 'download' && href.includes('get?')}));
