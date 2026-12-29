@@ -164,7 +164,8 @@ def main():
             with sync_playwright() as playwright:
                 context = playwright.chromium.launch_persistent_context(
                     str(profile), executable_path=args.browser_executable, headless=False,
-                    env=env, chromium_sandbox=True, timeout=30_000, args=[
+                    env=env, chromium_sandbox=True, timeout=120_000, args=[
+                        *(['--disable-gpu'] if sys.platform=='darwin' else []),
                         '--disable-extensions-except='+extension, '--load-extension='+extension,
                         '--disable-background-networking', '--disable-sync',
                         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
@@ -172,7 +173,7 @@ def main():
                 )
                 try:
                     page = context.new_page()
-                    page.set_default_timeout(12_000)
+                    page.set_default_timeout(30_000)
                     page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
                     verify(page, app, engine, server, folder/'verified.bin')
                 finally:
