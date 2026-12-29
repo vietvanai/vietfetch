@@ -290,6 +290,11 @@ class TestDesktop(unittest.TestCase):
         self.app.search.set('1.zip')
         self.app.refresh()
         self.assertEqual(float(self.app.total_bar['value']),50)
+        self.engine._set(keys[1], total=None)
+        self.app.refresh()
+        self.assertIn('Unknown total size',self.app.totals['text'])
+        self.assertEqual(float(self.app.total_bar['value']),0)
+        self.assertFalse(self.app.hscroll.winfo_manager())
 
     def test_compact_layout_detail_and_navigation(self):
         self.root.geometry('1000x650');self.root.update()

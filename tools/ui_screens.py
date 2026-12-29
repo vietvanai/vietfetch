@@ -65,6 +65,9 @@ def main():
             app.toggle_theme()
             app.tree.selection_set(*app.tree.get_children()[:2])
             take(root,'Selection')
+            root.geometry('1000x650+20+45')
+            app.set_filter('active')
+            take(root,'Compact')
             if sys.platform == 'darwin':
                 return
             app.toggle_theme()

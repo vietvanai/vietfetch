@@ -346,7 +346,7 @@ class App:
         s.configure('Tool.TButton', padding=(2,6), width=1, font=('TkDefaultFont', 9))
         s.configure('Nav.TButton',padding=(8,5)); s.configure('Nav.Primary.TButton',padding=(8,5))
         s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['text'],rowheight=38,borderwidth=0)
-        s.configure('Treeview.Heading',background=c['side'],foreground=c['text'],font=('TkDefaultFont',10,'bold'),padding=8)
+        s.configure('Treeview.Heading',bordercolor=c['line'],lightcolor=c['side'],darkcolor=c['side'],background=c['side'],foreground=c['text'],font=('TkDefaultFont',10,'bold'),padding=8)
         s.map('Treeview',background=[('selected',c['selected'])],foreground=[('selected',c['text'])])
         s.configure('TEntry',fieldbackground=c['panel'],foreground=c['text'],insertcolor=c['text'],padding=7)
         s.configure('TCombobox',fieldbackground=c['panel'],foreground=c['text'],background=c['side'],arrowcolor=c['text'],padding=5)
@@ -426,6 +426,7 @@ class App:
         for name,width,minw in zip(cols,[210,138,150,108,104,88,115,120,120,210,110,158,165],[115,105,138,94,88,75,90,85,95,170,90,100,145]):
             self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status','group_col','saved_in') else 'e')
         scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
+        self.hscroll = hscroll
         self.tree.bind('<Button-3>', self.context_menu)
         if sys.platform == 'darwin':
             self.tree.bind('<Button-2>', self.context_menu)
@@ -508,13 +509,19 @@ class App:
             chosen = ['file']
             for name in columns[1:]:
                 width = self.tree.column(name, 'width')
-                if width > remaining and len(chosen) >= 3:
+                if width > remaining and len(chosen) >= 2:
                     break
                 chosen.append(name)
                 remaining -= width
             columns = tuple(chosen)
+        if self.full_table and not self.hscroll.winfo_manager():
+            self.hscroll.pack(side='bottom',fill='x',before=self.tree)
+        elif not self.full_table and self.hscroll.winfo_manager():
+            self.hscroll.pack_forget()
         if tuple(self.tree['displaycolumns']) != columns:
             self.tree.configure(displaycolumns=columns)
+            if not self.full_table:
+                self.tree.xview_moveto(0)
             if self.sort_column and self.sort_column not in columns:
                 self.sort_column, self.descending = None, False
                 for key in self.column_order:
@@ -688,7 +695,12 @@ class App:
                 self.tree.heading(key, text=self.t(key))
         visible = sorted_downloads(visible, self.sort_column, self.descending, self.status) if self.sort_column else default_order(visible, self.filter)
         speed = sum(r.get('speed', 0) for r in rows if r['state'] == 'downloading')
-        self.footer.config(text=f"{self.t('overview')} {len(visible)}/{len(rows)} {self.t('files')}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
+        count = f"{len(visible)}/{len(rows)} {self.t('files')}"
+        limit = human(cap)+'/s' if cap else self.t('unlimited')
+        if self.root.winfo_width() < 1200:
+            self.footer.config(text=f"{count}  ·  {self.t('speed')}: {human(speed)}/s  ·  {self.t('cap')}: {limit}")
+        else:
+            self.footer.config(text=f"{self.t('overview')} {count}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {limit}")
         caption, percentage = transfer_summary(visible, self.t)
         self.totals.configure(text=caption)
         self.total_bar.configure(value=percentage)
