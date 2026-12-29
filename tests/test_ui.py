@@ -318,6 +318,22 @@ class TestDesktop(unittest.TestCase):
                 self.assertLessEqual(x.winfo_rootx()+x.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
                 self.assertLessEqual(x.winfo_rooty()+x.winfo_height(),self.root.winfo_rooty()+self.root.winfo_height())
 
+    def test_sidebar_especially_after_resize_and_theme_change(self):
+        for height in (820, 650, 760, 650):
+            self.root.geometry(f'1000x{height}')
+            self.root.update()
+            if height == 650:
+                self.app.toggle_theme()
+                self.app.toggle_language()
+                self.root.update()
+            side = self.app.side_version.master
+            for widget in (*self.app.nav.values(), *self.app.types.values(),
+                           self.app.language_button, self.app.side_version):
+                with self.subTest(height=height, control=widget.cget('text')):
+                    self.assertTrue(widget.winfo_ismapped())
+                    self.assertEqual(widget.winfo_height(), widget.winfo_reqheight())
+                    self.assertLessEqual(widget.winfo_y() + widget.winfo_height(), side.winfo_height())
+
     def test_rules_and_duplicate_consent(self):
         from flowdown.rule_editor import open_rules
         w = open_rules(self.app)

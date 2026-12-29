@@ -362,7 +362,14 @@ class App:
         s.configure('Primary.TButton',background=c['primary'],foreground=c['on'],bordercolor=c['primary'],lightcolor=c['primary'],darkcolor=c['primary'],font=('TkDefaultFont',10,'bold'))
         s.map('Primary.TButton',background=[('active',c['primary'])],foreground=[('active',c['on']),('disabled',c['muted'])])
         s.configure('Tool.TButton', padding=(2,6), width=1, font=('TkDefaultFont', 9))
-        s.configure('Nav.TButton',padding=(7,3)); s.configure('Nav.Primary.TButton',padding=(7,3))
+        # Leave room for the language switch and version at the minimum height.
+        # Use the same insets for both states so selection cannot move the list.
+        def fit_navigation(event):
+            inset = 1 if event.height < 720 else 3
+            if getattr(side, '_nav_inset', None) != inset:
+                side._nav_inset = inset
+                for style in ('Nav.TButton', 'Nav.Primary.TButton'):
+                    s.configure(style, padding=(7, inset))
         s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['text'],rowheight=38,borderwidth=0)
         s.configure('Treeview.Heading',bordercolor=c['line'],lightcolor=c['side'],darkcolor=c['side'],background=c['side'],foreground=c['text'],font=('TkDefaultFont',10,'bold'),padding=8)
         s.map('Treeview',background=[('selected',c['selected'])],foreground=[('selected',c['text'])])
@@ -374,6 +381,7 @@ class App:
         s.configure('Horizontal.TProgressbar',background=c['primary'],troughcolor=c['line'],bordercolor=c['line'],lightcolor=c['primary'],darkcolor=c['primary'])
         base=ttk.Frame(self.root); base.pack(fill='both',expand=True)
         side=ttk.Frame(base,style='Side.TFrame',width=198,padding=(14,12)); side.pack(side='left',fill='y'); side.pack_propagate(False)
+        side.bind('<Configure>', fit_navigation, add='+')
         self.brand_image=tk.PhotoImage(master=self.root,file=str(ASSETS/f'lockup-{self.theme}.png'))
         self.brand_label=ttk.Label(side,text='VietFetch',image=self.brand_image,style='Side.TLabel',compound='none')
         self.brand_label.pack(anchor='w',pady=(0,3))
