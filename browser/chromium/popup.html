@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VietFetch</title><link rel="stylesheet" href="popup.css"></head>
-<body><header><img src="icons/icon-48.png" width="40" height="40" alt=""><div><h1>VietFetch</h1><p>Gửi liên kết</p></div></header>
+<body><header><img src="icons/icon-48.png" width="40" height="40" alt=""><div><h1>VietFetch</h1><p>Kết nối trình duyệt</p></div></header>
 <main><section class="auto"><label><input id="capture" type="checkbox" disabled> Tự động bắt lượt tải</label><div id="capture-state" role="status"></div></section>
 <details class="exceptions">
-  <summary>Loại trừ khi bắt link <span id="rules-count">…</span></summary>
+  <summary>Tên miền và đuôi tệp loại trừ <span id="rules-count">…</span></summary>
   <form id="rules">
     <fieldset disabled>
       <label for="domains">Tên miền và các miền con</label>
@@ -16,4 +16,4 @@
     <div id="rules-status" role="status"></div>
   </form>
 </details>
-<p class="note">Nhấp chuột phải vào liên kết để gửi hoặc dán URL trực tiếp bên dưới. Bạn sẽ xác nhận trước khi tải trong VietFetch.</p><p id="result" role="status">Đang tìm liên kết tệp trên trang…</p><select id="detected" multiple size="4" hidden aria-label="Liên kết tệp trên trang"></select><button id="multi" type="button" class="secondary" hidden>Gửi các liên kết đã chọn</button><form id="form"><label for="url">Liên kết tải xuống</label><textarea id="url" rows="3" spellcheck="false" autocomplete="off" placeholder="https://example.org/file.zip" required></textarea><button id="send" type="submit">Kiểm tra trong VietFetch</button></form><button id="check" type="button" class="secondary">Kiểm tra kết nối</button><div id="status" role="status" aria-live="polite">Mở VietFetch, chọn Trình duyệt rồi bật tiếp nhận.</div></main><footer>Không đọc cookie · Xác nhận trước khi tải</footer><script src="rules.js"></script><script src="rules-form.js"></script><script src="popup.js"></script></body></html>
+<p class="note">Nhấp chuột phải vào liên kết hoặc dán URL bên dưới.</p><p id="result" role="status">Đang tìm liên kết tệp trên trang…</p><select id="detected" multiple size="4" hidden aria-label="Liên kết tệp trên trang"></select><button id="multi" type="button" class="secondary" hidden>Gửi các liên kết đã chọn</button><form id="form"><label for="url">Liên kết tải xuống</label><textarea id="url" rows="2" spellcheck="false" autocomplete="off" placeholder="https://example.org/file.zip" required></textarea><button id="send" type="submit">Kiểm tra trong VietFetch</button></form><button id="check" type="button" class="secondary">Kiểm tra kết nối</button><div id="status" role="status" aria-live="polite">Mở VietFetch, chọn Trình duyệt rồi bật tiếp nhận.</div></main><footer>Không đọc cookie · Xác nhận trước khi tải</footer><script src="rules.js"></script><script src="rules-form.js"></script><script src="popup.js"></script></body></html>

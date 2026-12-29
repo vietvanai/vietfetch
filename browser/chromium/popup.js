@@ -99,7 +99,7 @@ if (toggle && chrome.permissions) {
     toggle.checked = enabled;
     note.textContent = enabled
       ? 'Đang bật · Xác nhận trong VietFetch hoặc chọn Dùng trình duyệt.'
-      : 'Đang tắt · Chỉ bật khi đã kết nối VietFetch. Liên kết HTTP(S) sẽ được gửi tới ứng dụng.';
+      : 'Đang tắt · Bật và chọn Cho phép để gửi lượt tải HTTP(S) tới VietFetch.';
   }
   function sync(message = '') {
     chrome.permissions.contains(permission, enabled => {
@@ -124,7 +124,7 @@ if (toggle && chrome.permissions) {
       chrome.permissions.request(permission, granted => {
         const failed = chrome.runtime.lastError;
         display(!failed && Boolean(granted));
-        if (failed || !granted) note.textContent = 'Chưa được cấp quyền quản lý tải xuống.';
+        if (failed || !granted) note.textContent = 'Chưa được cấp quyền quản lý tải xuống. Bật lại và chọn Cho phép trong trình duyệt.';
       });
     } else {
       chrome.runtime.sendMessage({action:'disableCapture'}, reply => {

@@ -25,6 +25,12 @@ DATA = bytes(range(256)) * 16384
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == '/go':
+            ready = self.server.granted.wait(60)
+            self.send_response(204 if ready else 408)
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+            return
         if self.path == '/manual-ready':
             ready = self.server.manual_ready.wait(45)
             self.send_response(204 if ready else 408)
@@ -125,6 +131,28 @@ def confirm_in_app(engine, item, target, kind):
         root.destroy()
 
 
+def first_permission(kind, server):
+    """Use the real browser prompt, never a pre-authorized profile."""
+    Path('screens').mkdir(exist_ok=True)
+    def shot(label):
+        path = f'screens/{kind}-{label}.png'
+        time.sleep(1)
+        subprocess.run(['screencapture','-x',path],check=True)
+        return path
+    def act(step, label):
+        for _ in range(3):
+            if subprocess.run(['./mac_prompt',step,shot(label)]).returncode == 0:
+                return
+        raise AssertionError('Expected VietFetch browser UI not found: '+step)
+    wait_for(lambda:'/result/new-profile' in server.results,'No fresh permission state',25)
+    act('toggle','setup')
+    act('allow','permission')
+    wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
+    shot('enabled')
+    server.granted.set()
+    print('PASS first permission: initially off, approved, retained after reload')
+
+
 def run(kind, binary, tmp, packaged, cleanup):
     # Isolate the OS registration, browser profile and download directory.
     home = tmp/'home'
@@ -145,6 +173,8 @@ def run(kind, binary, tmp, packaged, cleanup):
     server = FixtureServer(('127.0.0.1',0), Handler)
     server.results = set()
     server.manual_ready = threading.Event()
+    server.granted = threading.Event()
+    first = mac and os.environ.get('VF_FIRST_PERMISSION') == '1'
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}'
     extension = tmp/'extension'
@@ -153,12 +183,40 @@ def run(kind, binary, tmp, packaged, cleanup):
     # Pre-grant downloads in this test copy only. No changes to shipping permissions.
     metadata = extension/'manifest.json'
     m = json.loads(metadata.read_text())
-    m['permissions'].extend(m.pop('optional_permissions'))
-    metadata.write_text(json.dumps(m))
+    if not first:
+        m['permissions'].extend(m.pop('optional_permissions'))
+        metadata.write_text(json.dumps(m))
+    else:
+        assert 'downloads' not in m['permissions'] and 'downloads' in m['optional_permissions']
+        assert '<html' not in (extension/'popup.css').read_text().lower()
+        with (extension/'popup.js').open('a') as popup:
+            popup.write('''
+;(() => {
+  const box = document.querySelector('#capture');
+  const ready = setInterval(() => {
+    if (box.disabled) return;
+    clearInterval(ready);
+    chrome.permissions.contains({permissions:['downloads']}, ok => {
+      if (!ok && !box.checked && !location.hash) {
+        box.focus();
+        chrome.runtime.sendMessage({test:'fresh'});
+        chrome.permissions.onAdded.addListener(change => {
+          if (change.permissions.includes('downloads')) {
+            location.hash='approved';
+            setTimeout(() => location.reload(),500);
+          }
+        });
+      } else if (ok && box.checked && location.hash === '#approved') {
+        chrome.runtime.sendMessage({test:'persisted'});
+      }
+    });
+  },100);
+})();
+''')
     with (extension/'background.js').open('a') as out:
         out.write("""
 ;(() => {
-  const base = %s;
+  const base = %s, first = %s;
   const started = new Set();
   function download(key) {
     if (started.has(key)) return;
@@ -167,6 +225,7 @@ def run(kind, binary, tmp, packaged, cleanup):
   }
   let manualStarted = false;
   const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
+  function observe() {
   chrome.downloads.onCreated.addListener(row => {
     if (row.url?.startsWith(base+'/'))
       report(row.url.slice(base.length+1)+'-created-'+row.state+'-'+row.bytesReceived);
@@ -194,6 +253,21 @@ def run(kind, binary, tmp, packaged, cleanup):
       if (row.state === 'complete') report(key+'-complete');
     });
   });
+  }
+  function begin() {
+    observe();
+    download('accept');
+    download('decline');
+    download('manual');
+  }
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (!first || sender.id !== chrome.runtime.id) return;
+    if (message.test === 'fresh') report('new-profile');
+    if (message.test === 'persisted') {
+      report('persisted');
+      fetch(base+'/go').then(r => { if (r.ok) begin(); });
+    }
+  });
   function start() {
     report('installed');
     chrome.runtime.sendNativeMessage('com.vietfetch.handoff', {v:1,action:'ping'}, reply => {
@@ -201,16 +275,19 @@ def run(kind, binary, tmp, packaged, cleanup):
       if (error) return report('ping-error');
       report('ping-'+reply.code);
       if (reply.code !== 'ready') return;
-      download('accept');
-      download('decline');
-      download('manual');
+      if (!first) return begin();
+      chrome.permissions.contains({permissions:['downloads']}, ok => {
+        if (ok) return report('unexpected-pregrant');
+        chrome.windows.create({url:chrome.runtime.getURL('popup.html'),type:'popup',
+                               width:420,height:640,focused:true});
+      });
     });
   }
   if (typeof browser !== 'undefined' && chrome.runtime.getManifest().manifest_version === 2)
     setTimeout(start, 1000);
   else chrome.runtime.onInstalled.addListener(start);
 })();
-""" % json.dumps(base))
+""" % (json.dumps(base),json.dumps(first)))
     if mac:
         cmd = [str(packaged.resolve()), '--register-browser', kind]
         descriptor, _ = location(kind)
@@ -227,7 +304,7 @@ def run(kind, binary, tmp, packaged, cleanup):
         descriptor.parent.mkdir(parents=True, exist_ok=True)
         descriptor.write_text(json.dumps(manifest(kind,host)))
     if firefox:
-        if mac:
+        if mac and not first:
             env['MOZ_HEADLESS'] = '1'
         command = ['web-ext','run','--firefox',binary,'--source-dir',str(extension),'--no-reload',
                    '--pref=browser.download.useDownloadDir=true','--pref=browser.download.folderList=2',
@@ -255,6 +332,8 @@ def run(kind, binary, tmp, packaged, cleanup):
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
         assert '/result/ping-ready' in server.results, sorted(server.results)
+        if first:
+            first_permission(kind,server)
         received = set()
         target = tmp/'accepted.bin'
         manual = None

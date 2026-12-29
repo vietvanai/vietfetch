@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/mac-capture.yml'
       - 'tools/browser_check.py'
+      - 'tools/mac_prompt.swift'
       - 'tools/register_browser.py'
       - 'browser/**'
       - 'flowdown/browser_bridge.py'
@@ -21,12 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-26, macos-15, macos-15-intel]
         browser: [edge, brave, firefox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     env:
-      TARGET_ARCH: ${{ matrix.os == 'macos-15' && 'arm64' || 'x64' }}
+      TARGET_ARCH: ${{ matrix.os != 'macos-15-intel' && 'arm64' || 'x64' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +52,11 @@ jobs:
           lipo -archs "$bin"
           lipo "$bin" -verify_arch "$(uname -m)"
           echo "VF_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Prepare first-use driver on macOS 26
+        if: matrix.os == 'macos-26'
+        run: |
+          swiftc tools/mac_prompt.swift -o mac_prompt
+          echo 'VF_FIRST_PERMISSION=1' >> "$GITHUB_ENV"
       - name: Install Firefox extension test driver
         if: matrix.browser == 'firefox'
         run: |
