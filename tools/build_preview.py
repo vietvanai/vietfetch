@@ -1,4 +1,4 @@
-"""Build an unsigned preview on the target OS (requires PyInstaller)."""
+"""Build a preview on the target OS (requires PyInstaller)."""
 import subprocess, sys, shutil, json, platform, uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -12,6 +12,10 @@ if (ROOT/'dist').exists():
 icon = ASSETS/'VietFetch.ico' if sys.platform == 'win32' else ROOT/'branding/icons/icon-1024.png'
 cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
 if sys.platform == 'darwin':
+    from tools.mac_signing import identity, verify
+    signer = identity()
+    if signer:
+        cmd.extend(['--codesign-identity',signer])
     cmd += ['--osx-bundle-identifier', 'com.vietfetch.downloadmanager', '--hidden-import', 'pystray._darwin']
     # Set Finder metadata before PyInstaller creates the ad-hoc bundle signature.
     subprocess.run(['pyi-makespec', *cmd[5:], str(ROOT/'launch.py')], cwd=ROOT, check=True)
@@ -28,9 +32,15 @@ else:
     subprocess.run(cmd+[str(ROOT/'launch.py')],cwd=ROOT,check=True)
 # Keep native messaging stdout binary and separate from the windowed app.
 host_cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--console', '--onedir', '--name', 'VietFetchHost']
+if sys.platform=='darwin' and signer:
+    host_cmd.extend(['--codesign-identity',signer])
 for family in ('chromium', 'firefox'):
     host_cmd += ['--add-data', f"{ROOT/'browser'/family/'manifest.json'}:browser/{family}"]
 subprocess.run(host_cmd + [str(ROOT/'launch_host.py')], cwd=ROOT, check=True)
+
+if sys.platform=='darwin' and signer:
+    verify(ROOT/'dist/VietFetch.app',signer)
+    verify(ROOT/'dist/VietFetchHost/VietFetchHost',signer)
 
 # Ship the exact extension source and registration instructions with the preview.
 # The registration script remains an explicit Python-based per-user action.
@@ -46,5 +56,6 @@ shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md'
 # A fresh build ID links binary smoke and packaging.
 (ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
     'build_id': uuid.uuid4().hex, 'platform': sys.platform,
-    'architecture': platform.machine(), 'version': VERSION,
+    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC2',
+    'developer_id_signed': sys.platform=='darwin' and bool(signer),
 },indent=2)+'\n',encoding='utf-8')

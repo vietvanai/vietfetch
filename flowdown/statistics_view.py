@@ -89,7 +89,7 @@ def open_statistics(app, human):
             label.configure(text=str(value))
         note.configure(text=f"{len(rows)} {app.t('files')}   ·   {app.t('paused')} {sum(r['state']=='paused' for r in rows)}   ·   {app.t('queued')} {sum(r['state']=='queued' for r in rows)}")
         canvas.delete('all')
-        left,right,bottom = 108,canvas.winfo_width()-24,canvas.winfo_height()-28
+        left,right,bottom = 108,canvas.winfo_width()-34,canvas.winfo_height()-28
         if right<=left or bottom<=25:
             return
         c = app.c
@@ -99,7 +99,7 @@ def open_statistics(app, human):
             canvas.create_line(left,y,right,y,fill=c['line'])
             if i==0 or peak:
                 canvas.create_text(left-10,y,text=human(peak*i/4)+'/s',anchor='e',fill=c['muted'])
-            canvas.create_text(x,bottom+15,text=f'−{int(window*(4-i)/4)} s' if i<4 else ('Nay' if vi else 'Now'),fill=c['muted'])
+            canvas.create_text(x,bottom+15,text=f'−{int(window*(4-i)/4)} s' if i<4 else ('Hiện tại' if vi else 'Now'),fill=c['muted'])
         xy = [(right-(latest-t)*(right-left)/window,bottom-(bottom-18)*v/max(1,peak)) for t,v in points]
         if len(xy)>1:
             canvas.create_polygon([(xy[0][0],bottom),*xy,(right,bottom)],fill=c['selected'])

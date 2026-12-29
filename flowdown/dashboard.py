@@ -161,6 +161,8 @@ def choose_columns(app):
     ttk.Label(body,text='Ghi nhớ sau khi mở lại. Chế độ vừa cửa sổ tự co tên tệp và ẩn cột thiếu chỗ.'
               if vi else 'Saved across restarts. Fit mode resizes names and hides columns as needed.',
               style='Muted.TLabel', wraplength=540).pack(anchor='w',pady=(4,8))
+    actions = ttk.Frame(body)
+    actions.pack(side='bottom',fill='x')
     grid = ttk.Frame(body)
     grid.pack(fill='x')
     grid.columnconfigure(0,weight=1)
@@ -172,7 +174,7 @@ def choose_columns(app):
     def arrange():
         for pos,key in enumerate(order):
             for col, widget in enumerate(controls[key]):
-                widget.grid(row=pos+1,column=col,padx=5,pady=1,sticky='w')
+                widget.grid(row=pos+1,column=col,padx=5,pady=0,sticky='w')
             controls[key][2].configure(state='disabled' if pos<2 else 'normal')
             controls[key][3].configure(state='disabled' if pos in (0,len(order)-1) else 'normal')
     def move(key,step):
@@ -187,8 +189,8 @@ def choose_columns(app):
             check.state(['disabled'])
         controls[key] = (check,ttk.Spinbox(grid,from_=layout.MINIMUM[key],to=1200,width=7,
                                         textvariable=widths[key],style='Width.TSpinbox'),
-                         ttk.Button(grid,text='↑',width=3,style='Nav.TButton',command=lambda k=key:move(k,-1)),
-                         ttk.Button(grid,text='↓',width=3,style='Nav.TButton',command=lambda k=key:move(k,1)))
+                         ttk.Button(grid,text='↑',width=3,style='Move.TButton',command=lambda k=key:move(k,-1)),
+                         ttk.Button(grid,text='↓',width=3,style='Move.TButton',command=lambda k=key:move(k,1)))
     arrange()
     ttk.Checkbutton(body,text='Hiện đủ cột đã chọn, cuộn ngang khi cần' if vi else 'Show all selected columns with horizontal scrolling',
                     variable=full,style='Column.TCheckbutton').pack(anchor='w',pady=5)
@@ -222,8 +224,6 @@ def choose_columns(app):
         app.fit_columns()
         win.destroy()
         layout.remember(app)
-    actions = ttk.Frame(body)
-    actions.pack(side='bottom',fill='x')
     ttk.Button(actions,text='Mặc định' if vi else 'Defaults',command=reset).pack(side='left')
     ttk.Button(actions,text='Áp dụng' if vi else 'Apply',style='Primary.TButton',command=apply).pack(side='right')
     ttk.Button(actions,text=app.t('close'),command=win.destroy).pack(side='right',padx=6)

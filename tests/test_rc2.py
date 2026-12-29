@@ -45,3 +45,21 @@ class RC2(unittest.TestCase):
         self.assertEqual(history.samples[-1][1],0)
         history.sample([],302)
         self.assertEqual(len(history.samples),1)
+
+
+class Signing(unittest.TestCase):
+    def test_opt_in_and_verify_authority(self):
+        from tools.mac_signing import identity, verify
+        from unittest.mock import patch
+        signer = 'Developer ID Application: Example (TEST)'
+        with patch.dict('os.environ',VIETFETCH_DEVELOPER_ID=''):
+            self.assertEqual(identity(),'')
+        with patch.dict('os.environ',VIETFETCH_DEVELOPER_ID='-'):
+            with self.assertRaises(ValueError):
+                identity()
+        with patch.dict('os.environ',VIETFETCH_DEVELOPER_ID=signer), patch('subprocess.run') as run:
+            run.return_value.stderr = 'Authority='+signer+'\n'
+            verify('test.app',identity())
+            run.return_value.stderr = 'Signature=adhoc'
+            with self.assertRaises(RuntimeError):
+                verify('test.app',identity())

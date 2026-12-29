@@ -390,6 +390,9 @@ def run(kind, binary, tmp, packaged, cleanup):
             'prompt_for_download':False,'default_directory':str(home/'Downloads')}}))
         command = [binary, '--user-data-dir='+str(profile),'--load-extension='+str(extension),
                    '--no-first-run','--no-default-browser-check','about:blank']
+    if mac and not firefox:
+        # Virtual Mac displays can lack EGL. Keep the real window and permissions UI.
+        command.insert(1,'--disable-gpu')
     if first and kind == 'edge':
         command.remove('--load-extension='+str(extension))
         command[-1] = 'edge://extensions/'
@@ -399,7 +402,7 @@ def run(kind, binary, tmp, packaged, cleanup):
     try:
         if first and kind == 'edge':
             Path('screens').mkdir(exist_ok=True)
-            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=80)
+            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=150)
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
@@ -481,7 +484,11 @@ def run(kind, binary, tmp, packaged, cleanup):
         print('Browser events:',sorted(server.results))
         if proc.poll() is None:
             os.killpg(proc.pid,signal.SIGTERM)
-            proc.wait(timeout=10)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid,signal.SIGKILL)
+                proc.wait(timeout=10)
         bridge.close()
         engine.close()
         server.shutdown()

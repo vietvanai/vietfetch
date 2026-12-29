@@ -52,6 +52,7 @@ if action == "install-edge" {
         try shot.run()
         shot.waitUntilExit()
         let req = VNRecognizeTextRequest()
+        req.usesCPUOnly = true
         req.recognitionLanguages = ["en-US"]
         try VNImageRequestHandler(url:URL(fileURLWithPath:path), options:[:]).perform([req])
         return (req.results ?? []).map { obs in
@@ -122,6 +123,7 @@ if action == "install-edge" {
 }
 let image = URL(fileURLWithPath: CommandLine.arguments[2])
 let request = VNRecognizeTextRequest()
+request.usesCPUOnly = true
 request.recognitionLevel = .accurate
 request.recognitionLanguages = ["en-US"]
 try VNImageRequestHandler(url: image, options: [:]).perform([request])

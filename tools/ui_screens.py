@@ -99,6 +99,13 @@ def main():
                 take(win,'Duplicate'+suffix)
                 win.destroy()
                 win = choose_columns(app)
+                win.update()
+                def validate_buttons(parent):
+                    for widget in parent.winfo_children():
+                        if isinstance(widget,ttk.Button):
+                            assert widget.winfo_ismapped() and widget.winfo_height()>=widget.winfo_reqheight(),widget
+                        validate_buttons(widget)
+                validate_buttons(win)
                 take(win,'Columns'+suffix)
                 win.destroy()
                 app.open_monitor(key)

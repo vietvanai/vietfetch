@@ -1,4 +1,4 @@
-"""Package an already-smoked native preview; never publish or sign it."""
+"""Package an already-smoked native preview; never publish it."""
 from __future__ import annotations
 import argparse, hashlib, json, os, platform, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
@@ -91,6 +91,15 @@ def main():
         raise SystemExit('Unsupported macOS architecture.')
     dist, out = ROOT/'dist', ROOT/'release-out'
     require_smoke(dist, target, arch)
+    if target=='darwin':
+        from tools.mac_signing import identity, verify, sign_disk_image
+        signer = identity()
+        metadata = json.loads((dist/'build-provenance.json').read_text(encoding='utf-8'))
+        if bool(signer)!=bool(metadata.get('developer_id_signed')):
+            raise RuntimeError('Use the same signing configuration for build and packaging.')
+        if signer:
+            verify(dist/'VietFetch.app',signer)
+            verify(dist/'VietFetchHost/VietFetchHost',signer)
     # Never overwrite a previous release or recursively delete user's output.
     out.mkdir(exist_ok=False)
     with tempfile.TemporaryDirectory(prefix='vietfetch-package-') as work:
@@ -107,6 +116,8 @@ def main():
         elif target == 'darwin':
             dmg = out/f'VietFetch-{VERSION}-preview-macos-{arch}.dmg'
             subprocess.run(['hdiutil','create','-volname','VietFetch Preview','-srcfolder',str(stage.parent),'-format','UDZO',str(dmg)], check=True)
+            if signer:
+                sign_disk_image(dmg,signer)
             subprocess.run(['hdiutil','verify',str(dmg)], check=True)
         else:
             raise SystemExit('Package on target OS only.')

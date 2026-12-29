@@ -22,7 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-26-intel, macos-15, macos-15-intel]
+        # Prioritize both Tahoe targets on feature pushes. Keep the broader release sweep.
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && '["macos-26","macos-26-intel","macos-15","macos-15-intel"]' || '["macos-26","macos-26-intel"]') }}
         browser: [edge, brave, firefox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16

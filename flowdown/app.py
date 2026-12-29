@@ -401,6 +401,7 @@ class App:
                     background=c['side'], bordercolor=c['line'], lightcolor=c['line'], darkcolor=c['line'])
         s.map('Transfer.TNotebook.Tab', background=[('selected',c['primary']),('active',c['selected'])],
               foreground=[('selected',c['on']),('active',c['text'])])
+        s.configure('Move.TButton',padding=(6,1))
         s.configure('Width.TSpinbox',fieldbackground=c['panel'],foreground=c['text'],background=c['side'],
                     arrowcolor=c['text'],insertcolor=c['text'],padding=2)
         s.configure('Column.TCheckbutton', background=c['bg'], foreground=c['text'])
@@ -1386,8 +1387,8 @@ class App:
     def add_dialog(self,initial_url=None,capture=None):
         if self.closing:return
         title = self.t('browser_review') if initial_url else self.t('new')
-        w=self.dialog(title,710,610)
-        w.minsize(680,595)
+        w=self.dialog(title,710,605 if capture else 545)
+        w.minsize(680,590 if capture else 530)
         f=ttk.Frame(w,padding=(20,12))
         f.pack(fill='both',expand=True)
         header = ttk.Frame(f,style='Panel.TFrame',padding=(14,10))
@@ -1421,11 +1422,15 @@ class App:
                             error.configure(text=self.t('bad_clipboard'))
                     ttk.Button(f,text=self.t('paste'),command=paste).grid(row=2,column=1)
             if k=='destination':
+                destination_entry = ent
+                ent.bind('<Map>',lambda event: event.widget.xview_moveto(1))
                 def browse():
                     try: name=suggested_name(validate_url(vals['url'].get()))
                     except DownloadError: name='download'
                     path=filedialog.asksaveasfilename(parent=w,initialfile=name,initialdir=str(Path.home()/'Downloads'))
-                    if path:vals['destination'].set(path)
+                    if path:
+                        vals['destination'].set(path)
+                        destination_entry.xview_moveto(1)
                 ttk.Button(f,text=self.t('browse'),command=browse).grid(row=4,column=1)
         f.columnconfigure(0,weight=1)
         error=ttk.Label(f,text=self.t('browser_confirm_hint') if initial_url else '',foreground=self.c['danger'],wraplength=600); error.grid(row=10,column=0,columnspan=2,sticky='w',pady=(8,0))
@@ -1454,14 +1459,13 @@ class App:
             timer_bar = ttk.Progressbar(notice,maximum=90)
             timer_bar.pack(fill='x',pady=(5,0))
             error.configure(text='')
-            w.geometry('710x635')
             countdown()
             if not capture.pending(): return
         rules = self.engine.folder_rules()
         balance = tk.BooleanVar(value=False)
-        ttk.Checkbutton(f,text=self.t('balance'),variable=balance).grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
+        ttk.Checkbutton(f,text=self.t('balance'),variable=balance,style='Column.TCheckbutton').grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
         allow = tk.BooleanVar(value=False)
-        duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow)
+        duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow,style='Column.TCheckbutton')
         def warn(*args):
             allow.set(False)
             duplicate.grid_remove()
@@ -1492,6 +1496,7 @@ class App:
             except (DownloadError, ValueError, OSError):
                 automatic[0] = ''
             vals['destination'].set(automatic[0])
+            destination_entry.xview_moveto(1)
         def describe(*args):
             path = Path(vals['destination'].get())
             if not path.name:
