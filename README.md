@@ -6,20 +6,22 @@
 </p>
 
 <p align="center"><strong>A desktop download manager for Windows and macOS</strong><br>
-<a href="README.vi.md">Tiếng Việt</a> · <a href="#run-from-source">Quick start</a> · <a href="https://github.com/vietvanai/vietfetch/releases">Releases</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+<a href="README.vi.md">Tiếng Việt</a> · <a href="https://vietvanai.github.io/vietfetch/#en">Website</a> · <a href="#run-from-source">Quick start</a> · <a href="https://github.com/vietvanai/vietfetch/releases">Releases</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
 [![Source checks](https://github.com/vietvanai/vietfetch/actions/workflows/source-checks.yml/badge.svg?branch=main)](https://github.com/vietvanai/vietfetch/actions/workflows/source-checks.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-07585C)](LICENSE)
 
 Queue direct HTTP(S) links, schedule transfers and see which parts of a file are still downloading. VietFetch keeps the queue on your device. No account or VietFetch cloud service is required.
 
-**0.9.0 RC2 · Source preview.** Use a separate library for testing. Native packages are still under evaluation. Keep operating system protections enabled.
+**[0.9.0 RC2](https://github.com/vietvanai/vietfetch/releases/tag/v0.9.0-rc.2) · Source preview.** Use a separate library for testing. Native packages are still under evaluation. Keep operating system protections enabled.
 
 ![VietFetch in English with a queue, speed chart, file types and per-file details](docs/screenshots/en-dark.png)
 
 ## Run from source
 
-Download the [source ZIP](https://github.com/vietvanai/vietfetch/archive/refs/heads/main.zip) or clone the repository. Extract the archive, then open a terminal in the folder containing `run_windows.cmd`. The core app needs Python 3.10+ with Tk. We recommend Python 3.12. Close the small Tk test window before starting VietFetch.
+Download the [source ZIP](https://github.com/vietvanai/vietfetch/releases/download/v0.9.0-rc.2/VietFetch-0.9.0-RC2-source.zip) and verify it against [SHA256SUMS.txt](https://github.com/vietvanai/vietfetch/releases/download/v0.9.0-rc.2/SHA256SUMS.txt). After verification, extract the archive and open a terminal in the folder containing `run_windows.cmd`. The core app needs Python 3.10+ with Tk. We recommend Python 3.12. Close the small Tk test window before starting VietFetch.
+
+On Windows, run `Get-FileHash .\VietFetch-0.9.0-RC2-source.zip -Algorithm SHA256` in the download folder. On macOS, run `shasum -a 256 VietFetch-0.9.0-RC2-source.zip`. Compare the result with the **source.zip** line. Stop if the values differ.
 
 **Windows · PowerShell**
 

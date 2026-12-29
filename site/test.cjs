@@ -18,12 +18,17 @@ async function test() {
           await Promise.all([...document.images].map(image => image.decode()));
           const shot = document.querySelector('#shot');
           return {
+            archive: document.querySelector('.cta').href,
+            checksum: document.querySelector('small a').href,
             width: document.documentElement.scrollWidth,
             image: shot.naturalWidth,
             zoom: document.querySelector('#zoom').href === shot.src,
             guide: document.querySelector('#guide').href,
           };
         });
+        const prefix = 'https://github.com/vietvanai/vietfetch/releases/download/v0.9.0-rc.2/';
+        assert.equal(fields.archive, prefix + 'VietFetch-0.9.0-RC2-source.zip');
+        assert.equal(fields.checksum, prefix + 'SHA256SUMS.txt');
         assert.equal(fields.width, width);
         assert.equal(fields.image, 1340);
         assert.equal(fields.zoom, true);

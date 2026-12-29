@@ -1,16 +1,18 @@
 # VietFetch
 
-[English](README.md) · [Hướng dẫn chi tiết](docs/guide/usage.vi.md) · [Các phiên bản](https://github.com/vietvanai/vietfetch/releases) · [Đóng góp](CONTRIBUTING.md)
+[English](README.md) · [Trang dự án](https://vietvanai.github.io/vietfetch/) · [Hướng dẫn chi tiết](docs/guide/usage.vi.md) · [Các phiên bản](https://github.com/vietvanai/vietfetch/releases) · [Đóng góp](CONTRIBUTING.md)
 
 VietFetch giúp bạn tải nhiều tệp qua HTTP(S), hẹn giờ và xem tiến độ từng phần của tệp. Ứng dụng lưu hàng đợi ngay trên máy, không yêu cầu tài khoản.
 
-**0.9.0 RC2 · Bản thử nghiệm từ mã nguồn.** Hãy dùng thư viện riêng khi thử. Các bộ cài Windows và macOS vẫn đang được kiểm tra. Giữ nguyên cơ chế bảo vệ của hệ điều hành.
+**[0.9.0 RC2](https://github.com/vietvanai/vietfetch/releases/tag/v0.9.0-rc.2) · Bản thử nghiệm từ mã nguồn.** Hãy dùng thư viện riêng khi thử. Các bộ cài Windows và macOS vẫn đang được kiểm tra. Giữ nguyên cơ chế bảo vệ của hệ điều hành.
 
 ![Cửa sổ VietFetch với hàng đợi, tốc độ, phân loại và thông tin tệp](docs/screenshots/vi-light.png)
 
 ## Chạy lần đầu
 
-[Tải mã nguồn ZIP](https://github.com/vietvanai/vietfetch/archive/refs/heads/main.zip), giải nén rồi mở thư mục có tệp `run_windows.cmd`. Bạn cần Python từ 3.10 có Tkinter, khuyến nghị 3.12. Chạy từng lệnh và đóng cửa sổ kiểm tra Tk trước khi chạy lệnh tiếp theo.
+[Tải mã nguồn ZIP](https://github.com/vietvanai/vietfetch/releases/download/v0.9.0-rc.2/VietFetch-0.9.0-RC2-source.zip), kiểm tra mã SHA-256 rồi giải nén và mở thư mục có tệp `run_windows.cmd`. Bạn cần Python từ 3.10 có Tkinter, khuyến nghị 3.12. Chạy từng lệnh và đóng cửa sổ kiểm tra Tk trước khi chạy lệnh tiếp theo.
+
+Trong thư mục chứa ZIP, dùng `Get-FileHash .\VietFetch-0.9.0-RC2-source.zip -Algorithm SHA256` trên PowerShell hoặc `shasum -a 256 VietFetch-0.9.0-RC2-source.zip` trên macOS. So sánh kết quả với dòng **source.zip** trong [SHA256SUMS.txt](https://github.com/vietvanai/vietfetch/releases/download/v0.9.0-rc.2/SHA256SUMS.txt). Nếu mã khác nhau, dừng lại trước khi giải nén.
 
 **Windows · PowerShell**
 
