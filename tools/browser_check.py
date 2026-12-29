@@ -25,6 +25,17 @@ DATA = bytes(range(256)) * 16384
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == '/restart-edge':
+            # Start a page download independently of extension lifecycle events.
+            body = b'''<!doctype html><title>VietFetch</title>
+                <a href="/accept" id="file">VietFetch download test</a>
+                <script>setTimeout(() => document.getElementById("file").click(), 6000)</script>'''
+            self.send_response(200)
+            self.send_header('Content-Type','text/html')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/phase':
             body = b'restart' if self.server.restarted else b'initial'
             self.send_response(200)
@@ -233,7 +244,7 @@ def run(kind, binary, tmp, packaged, cleanup):
     with (extension/'background.js').open('a') as out:
         out.write("""
 ;(() => {
-  const base = %s, first = %s;
+  const base = %s, first = %s, edgeRestart = %s;
   const started = new Set();
   function download(key) {
     if (started.has(key)) return;
@@ -280,7 +291,12 @@ def run(kind, binary, tmp, packaged, cleanup):
   }
   function begin() {
     observe();
-    download('accept');
+    if (edgeRestart) {
+      chrome.downloads.search({state:'in_progress'}, rows => {
+        if (rows?.some(row => row.url === base+'/accept' && row.paused)) showState();
+      });
+    }
+    if (!edgeRestart) download('accept');
     download('decline');
     download('manual');
   }
@@ -323,9 +339,12 @@ def run(kind, binary, tmp, packaged, cleanup):
   else {
     chrome.runtime.onInstalled.addListener(start);
     if (first) chrome.runtime.onStartup.addListener(start);
+    // When Edge first starts the worker on a download, the startup event
+    // may already have passed. No new listener wakes the worker here.
+    if (edgeRestart) setTimeout(start, 900);
   }
 })();
-""" % (json.dumps(base),json.dumps(first)))
+""" % (json.dumps(base),json.dumps(first),json.dumps(first and kind == 'edge')))
     if mac:
         cmd = [str(packaged.resolve()), '--register-browser', kind]
         descriptor, _ = location(kind)
@@ -387,8 +406,17 @@ def run(kind, binary, tmp, packaged, cleanup):
             assert not engine.list() and bridge.take() is None
             server.results.clear()
             server.restarted = True
+            if kind == 'edge':
+                assert command[-1] == 'about:blank'
+                command[-1] = base+'/restart-edge'
             proc = subprocess.Popen(command,env=env,start_new_session=True)
-            wait_for(lambda: '/result/ping-ready' in server.results,'No host after restart',80)
+            time.sleep(4)
+            subprocess.run(['screencapture','-x',f'screens/{kind}-launch.png'],check=True)
+            try:
+                wait_for(lambda: '/result/ping-ready' in server.results,'No host after restart',50)
+            except AssertionError:
+                subprocess.run(['screencapture','-x',f'screens/{kind}-no-host.png'],check=True)
+                raise
             after = subprocess.check_output(['./mac_prompt','pid',binary],text=True).strip()
             assert before.isdigit() and after.isdigit() and before != after
             print('Browser exited and restarted on same profile:',before,'->',after)
