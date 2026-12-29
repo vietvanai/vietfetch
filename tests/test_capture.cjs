@@ -30,7 +30,9 @@ for (const kind of ['chromium','firefox']) {
     cancel(id,cb) { actions.push('cancel'); cb(); },
     search({id}, cb) { cb([items.get(id)]); }
   };
+  let stored = {};
   const chrome = {
+    storage:{local:{get(key,cb){cb(stored);}}},
     action:{setBadgeText(){},setTitle(){}},
     permissions:{onAdded:event(),contains(_,cb){cb(granted);},remove(_,cb){granted=false;cb(true);}},
     contextMenus:{onClicked:event()},
@@ -41,7 +43,11 @@ for (const kind of ['chromium','firefox']) {
     }}
   };
   const context = {chrome,URL,TextEncoder,setTimeout(fn){timers.set(fn,fn);return fn;},clearTimeout(fn){timers.delete(fn);}};
-  vm.runInNewContext(read('background.js'),context);
+  context.importScripts = name => vm.runInContext(read(name),context);
+  vm.createContext(context);
+  if (kind === 'firefox') context.importScripts('rules.js');
+  vm.runInContext(read('background.js'),context);
+  const rules = vm.runInContext('captureRules',context);
   let seq = 0;
   function tick() {
     const fn = timers.keys().next().value;
@@ -82,6 +88,33 @@ for (const kind of ['chromium','firefox']) {
     assert.equal(timers.size,0);
     assert.deepEqual(actions, []);
   }
+  const exclusions = rules.parse('*.Example.net, example.NET.', '.pdf; ZIP *.tar.gz');
+  assert.deepEqual([...exclusions.hosts], ['example.net']);
+  assert.deepEqual([...exclusions.types], ['pdf','zip','tar.gz']);
+  for (const invalid of ['https://example.org/token','a..b','user@site.com','site:443'])
+    assert.throws(() => rules.parse(invalid,''));
+  assert.throws(() => rules.parse('','pdf?key'));
+  stored = {captureExclusions:exclusions};
+  for (const fields of [
+    {url:'https://cdn.example.net/file'}, {referrer:'https://example.net/page'},
+    {finalUrl:'https://example.net/a'}, {url:'https://example.org/file%2EPDF?x=1'},
+    {filename:'C:/data/backup.TAR.GZ'}
+  ]) start({filename:'doc.txt', ...fields});
+  start();
+  assert.deepEqual(actions, []);
+  assert.equal(rules.excludes({url:'https://notexample.net/x?f=.pdf',filename:'a.pdf.txt'},exclusions),false);
+  const late = start({filename:''});
+  late.filename = 'late.pdf';
+  tick();
+  assert.deepEqual(actions,[]);
+  start({url:'https://notexample.net/download',filename:'ok.txt'});
+  assert.equal(port.payload.name, 'ok.txt');
+  port.onMessage.fire({ok:false,code:'declined'});
+  assert.deepEqual(actions.splice(0),['pause','capture','resume']);
+  stored = {captureExclusions:{hosts:null}};
+  start();
+  assert.deepEqual(actions,[]);
+  stored = {};
   const first = start();
   assert.deepEqual(actions,['pause','capture']);
   assert.equal(port.payload.name,'test.zip');

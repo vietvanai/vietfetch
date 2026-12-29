@@ -5,6 +5,7 @@
   "description": "Tùy chọn tự bắt lượt tải HTTP(S) và chuyển sang VietFetch sau khi xác nhận. Không đọc cookie.",
   "permissions": [
     "nativeMessaging",
+    "storage",
     "contextMenus",
     "activeTab"
   ],
@@ -23,6 +24,7 @@
   },
   "background": {
     "scripts": [
+      "rules.js",
       "background.js"
     ]
   },

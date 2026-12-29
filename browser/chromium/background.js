@@ -1,3 +1,4 @@
+importScripts('rules.js');
 /* Local desktop handoff, with optional download capture. */
 const HOST = 'com.vietfetch.handoff';
 const MENU = 'vietfetch-offer';
@@ -55,11 +56,32 @@ function capture(item) {
   if (disabling) return;
   const epoch = permissionEpoch;
   chrome.permissions.contains({permissions:['downloads']}, enabled => {
-    if (enabled && !chrome.runtime.lastError && !disabling && epoch === permissionEpoch) beginCapture(item);
+    if (enabled && !chrome.runtime.lastError && !disabling && epoch === permissionEpoch) filterCapture(item, epoch);
   });
 }
 
-function beginCapture(item) {
+function filterCapture(item, epoch) {
+  if (!eligible(item) || item.paused) return;
+  captureRules.read(rules => {
+    if (!rules || disabling || epoch !== permissionEpoch || captureRules.excludes(item, rules)) return;
+    let attempts = 0;
+    function checkName() {
+      inspect(item.id, latest => {
+        if (disabling || epoch !== permissionEpoch || !eligible(latest) || latest.paused ||
+            latest.url !== item.url || captureRules.excludes(latest, rules)) return;
+        // Chromium may determine a server-supplied name after onCreated.
+        if (rules.types.length && !latest.filename) {
+          if (++attempts < 15) setTimeout(checkName, 100);
+          return;
+        }
+        beginCapture(latest, rules);
+      });
+    }
+    checkName();
+  });
+}
+
+function beginCapture(item, rules) {
   if (!eligible(item) || item.paused || pending.has(item.id) || pending.size >= 8) return;
   const id = item.id;
   let port, timer;
@@ -88,7 +110,7 @@ function beginCapture(item) {
       if (!pending.has(id)) return;
       inspect(id, current => {
         if (!pending.has(id)) return;
-        if (!eligible(current) || !current.paused || current.url !== item.url) return finish(false);
+        if (!eligible(current) || !current.paused || current.url !== item.url || captureRules.excludes(current, rules)) return finish(false);
         const name = (current.filename || '').split(/[\\/]/).pop().slice(0,160);
         try {
           port = chrome.runtime.connectNative(HOST);

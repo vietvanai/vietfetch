@@ -81,6 +81,7 @@ def run(tmp, stack):
         output = downloads/f'vietfetch-{name}.bin'
         wait_for(output.is_file, 'Missing browser file', 15)
         assert output.read_bytes() == DATA and bridge.take() is None
+        output.unlink()
         tab.close()
         print('Verified', name, 'captured' if capture else 'browser only')
 
@@ -95,7 +96,25 @@ def run(tmp, stack):
             download('decline', False)
     popup.reload()
     check(True)
+    def exclusions(domain, suffix):
+        popup.bring_to_front()
+        popup.locator('.exceptions summary').click()
+        popup.locator('#domains').fill(domain)
+        popup.locator('#extensions').fill(suffix)
+        popup.locator('#rules button').click()
+        expect(popup.locator('#rules-status')).to_contain_text('Đã lưu')
+        popup.reload()
+        check(True)
+        expect(popup.locator('#domains')).to_have_value(domain)
+        expect(popup.locator('#extensions')).to_have_value(suffix)
+
+    exclusions('127.0.0.1', '')
+    download('decline', False)
+    exclusions('', 'bin')
+    download('manual', False)
+    exclusions('example.org', 'pdf')
     download('accept', True)
+    exclusions('', '')
     box.click()
     check(False)
     popup.reload()

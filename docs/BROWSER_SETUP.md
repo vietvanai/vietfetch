@@ -8,6 +8,14 @@
 
 Tải lại tiện ích sau khi cập nhật và xem quyền mới `activeTab` (cùng `scripting` trên Chromium). Khi bạn mở tiện ích, VietFetch đọc tối đa 5.000 liên kết trong trang chính của tab hiện tại để gợi ý tối đa 100 URL HTTP(S) có thuộc tính tải xuống hoặc đuôi tệp thông dụng. Chọn một mục để điền URL, kiểm tra địa chỉ rồi nhấn **Kiểm tra trong VietFetch**. Chỉ URL bạn gửi được chuyển sang ứng dụng.
 
+### Loại trừ khi bắt link
+
+Mở tiện ích, chọn **Loại trừ khi bắt link**, nhập tên miền hoặc đuôi tệp rồi chọn **Lưu loại trừ**. Ví dụ, `example.org` bao gồm cả `cdn.example.org`. Nhập `pdf, jpg, tar.gz` để trình duyệt tự tải các tệp này. Xóa nội dung cả hai ô và lưu để bỏ mọi quy tắc. Mỗi nhóm hỗ trợ tối đa 100 mục.
+
+Tiện ích đối chiếu địa chỉ tải, địa chỉ sau chuyển hướng và trang giới thiệu nếu trình duyệt cung cấp. Đuôi tệp được kiểm tra theo đường dẫn URL và tên tệp, không xét chuỗi truy vấn. Nếu không đọc được quy tắc hoặc chưa xác định được tên tệp sau khoảng chờ khi lọc theo đuôi, trình duyệt giữ lượt tải. Bạn vẫn có thể gửi thủ công.
+
+Quyền `storage` lưu hai danh sách trong hồ sơ trình duyệt hiện tại. Tiện ích không lưu lịch sử tải hay URL đầy đủ vào danh sách. Quyền quản lý tải xuống vẫn tùy chọn.
+
 ### Tự động bắt lượt tải (tùy chọn)
 
 1. Cập nhật đồng thời ứng dụng, chương trình kết nối và tiện ích. Làm theo các bước cài đặt bên dưới rồi bấm **Kiểm tra kết nối** trong tiện ích.
