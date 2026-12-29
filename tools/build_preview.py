@@ -10,7 +10,11 @@ if sys.platform not in ('win32','darwin'):
 if (ROOT/'dist').exists():
     raise SystemExit('Move the existing dist directory out of the project before a clean build.')
 icon = ASSETS/'VietFetch.ico' if sys.platform == 'win32' else ROOT/'branding/icons/icon-1024.png'
-cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
+cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--collect-data','certifi','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
+deno = shutil.which('deno')
+if not deno:
+    raise RuntimeError('Deno required for the video package')
+cmd.extend(['--hidden-import','yt_dlp','--collect-all','yt_dlp_ejs','--add-binary',f'{deno}:.'])
 if sys.platform == 'darwin':
     from tools.mac_signing import identity, verify
     signer = identity()
@@ -56,6 +60,6 @@ shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md'
 # A fresh build ID links binary smoke and packaging.
 (ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
     'build_id': uuid.uuid4().hex, 'platform': sys.platform,
-    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC2',
+    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC3',
     'developer_id_signed': sys.platform=='darwin' and bool(signer),
 },indent=2)+'\n',encoding='utf-8')

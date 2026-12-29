@@ -37,6 +37,32 @@ jobs:
         with:
           python-version: '3.12'
           architecture: ${{ matrix.architecture }}
+      - name: Stabilize IconServices on disposable Intel Tahoe images
+        if: matrix.os == 'macos-26-intel' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          # actions/runner-images#14751. Use only the CI account and a temporary
+          # copy of the Apple agent definition. Never edit a system plist.
+          name=com.apple.iconservices.iconservicesagent
+          domain="gui/$(id -u)"
+          temporary="$RUNNER_TEMP/$name.plist"
+          plutil -convert xml1 -o "$temporary" "/System/Library/LaunchAgents/$name.plist"
+          python - "$temporary" <<'PYTHON'
+          import pathlib, plistlib, sys
+          path = pathlib.Path(sys.argv[1])
+          agent = plistlib.loads(path.read_bytes())
+          assert agent['Label'] == 'com.apple.iconservices.iconservicesagent'
+          agent.setdefault('EnvironmentVariables', {})['MTL_ERROR_MODE'] = 'nslog'
+          path.write_bytes(plistlib.dumps(agent))
+          PYTHON
+          launchctl bootout "$domain/$name" || true
+          launchctl enable "$domain/$name"
+          launchctl bootstrap "$domain" "$temporary"
+          launchctl print "$domain/$name" | grep -E 'state =|successive crashes|MTL_ERROR_MODE' || true
       - name: Verify runtime architecture and Tk
         env:
           TARGET_ARCH: ${{ matrix.architecture }}
@@ -49,12 +75,10 @@ jobs:
         run: python -m pip install -r requirements-desktop.txt
       - name: Desktop tests (required)
         run: python -m unittest discover -s tests -p test_ui.py -v
-      - name: Capture macOS manager
-        if: runner.os == 'macOS'
+      - name: Capture desktop manager
         continue-on-error: true
         run: python tools/ui_screens.py
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS'
         with:
           name: VietFetch-screens-${{ matrix.os }}
           path: screens/*.png
@@ -67,9 +91,12 @@ jobs:
           node tests/test_detect.cjs
       - name: Engine, scheduler, storage and browser regression gates
         run: python tools/run_release_tests.py
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
       - name: Install packaging tool
-        run: python -m pip install pyinstaller==6.12.0
-      - name: Build RC2 preview without Developer ID
+        run: python -m pip install "pyinstaller>=6.12,<7" "yt-dlp[default]" certifi
+      - name: Build RC3 preview without Developer ID
         run: python tools/build_preview.py
       - name: Check macOS app and browser host slices
         if: runner.os == 'macOS'
@@ -96,6 +123,12 @@ jobs:
           host=dist/VietFetchHost/VietFetchHost
           if [[ "$RUNNER_OS" == "Windows" ]]; then host="$host.exe"; fi
           python tools/chromium_e2e.py --host "$host"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VietFetch-video-${{ matrix.os }}
+          path: screens/*YouTube*.png
+          if-no-files-found: warn
       - name: Ensure Inno Setup compiler for EXE
         if: runner.os == 'Windows'
         shell: pwsh
@@ -117,7 +150,7 @@ jobs:
         run: python tools/verify_package.py
       - uses: actions/upload-artifact@v4
         with:
-          name: VietFetch-${{ steps.desktop.outputs.version }}-RC2-preview-${{ matrix.os }}-${{ matrix.architecture }}
+          name: VietFetch-${{ steps.desktop.outputs.version }}-RC3-preview-${{ matrix.os }}-${{ matrix.architecture }}
           path: release-out/
           if-no-files-found: error
           retention-days: 14

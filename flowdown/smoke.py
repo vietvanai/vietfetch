@@ -1,5 +1,6 @@
 """Isolated executable smoke test: never opens the user's real library."""
 import json
+import os
 import platform
 import tempfile
 import time
@@ -34,6 +35,47 @@ def run(report):
                 if app.theme != 'dark' or app.lang != 'vi':
                     raise RuntimeError('Theme or language switch failed.')
                 checks = ['tk_window', 'sqlite_isolated', 'paused_record', 'brand_assets', 'theme', 'locale']
+                if os.environ.get('VF_PACKAGE_NETWORK_TEST')=='1':
+                    from .integration import components
+                    from tkinter import ttk
+                    for browser in ('Chrome','Edge','Brave','Firefox'):
+                        components(browser)
+                    checks.append('browser_components')
+                    from .video import runtime
+                    from importlib import import_module
+                    with import_module('yt_dlp').YoutubeDL({'quiet':True,'js_runtimes':runtime()}) as client:
+                        if not client.get_info_extractor('Youtube'):
+                            raise RuntimeError('Missing YouTube support')
+                    import_module('yt_dlp_ejs')
+                    checks.append('youtube_module')
+                    target = folder/'pip.json'
+                    win = app.add_dialog(initial_url='https://pypi.org/pypi/pip/24.0/json')
+                    widgets = win.winfo_children()[0].winfo_children()
+                    dest = [w for w in widgets if isinstance(w,ttk.Entry)][1]
+                    dest.delete(0,'end')
+                    dest.insert(0,str(target))
+                    def descendants(parent):
+                        for child in parent.winfo_children():
+                            yield child
+                            yield from descendants(child)
+                    next(w for w in descendants(win) if isinstance(w,ttk.Button) and w.cget('text')==app.t('start')).invoke()
+                    deadline = time.monotonic()+50
+                    while time.monotonic()<deadline:
+                        root.update()
+                        rows = [row for row in engine.list() if row['name']=='pip.json']
+                        if rows and rows[0]['state'] in ('error','needs_link','completed'):
+                            break
+                        time.sleep(.05)
+                    if not rows or rows[0]['state']!='completed':
+                        result['detail'] = rows[0]['error'] if rows else 'Task not created'
+                        raise RuntimeError('HTTPS download failed')
+                    if json.loads(target.read_bytes())['info']['version']!='24.0':
+                        raise ValueError('Incorrect payload')
+                    checks.append('https_ui_download')
+                    for window in list(app.monitors.values()):
+                        window.destroy()
+                    if app.toast:
+                        app.toast.destroy()
                 if sys.platform in ('win32', 'darwin'):
                     # The real platform backend must create an icon before hiding the app.
                     def fail_tray():

@@ -96,7 +96,9 @@ class RegistrationTests(unittest.TestCase):
             m=json.loads((ROOT/'browser'/kind/'manifest.json').read_text(encoding='utf-8'))
             expected = {'contextMenus', 'nativeMessaging', 'activeTab', 'storage'}
             if kind == 'chromium': expected.add('scripting')
-            self.assertEqual(set(m['permissions']), expected);self.assertNotIn('host_permissions',m);self.assertNotIn('content_scripts',m);self.assertNotIn('externally_connectable',m)
+            self.assertEqual(set(m['permissions']), expected);self.assertNotIn('host_permissions',m);self.assertEqual(m['content_scripts'],[{
+                'matches':['https://www.youtube.com/*','https://m.youtube.com/*','https://youtube.com/*'],
+                'js':['video.js'],'run_at':'document_idle'}]);self.assertNotIn('externally_connectable',m)
             self.assertEqual(m.get('optional_permissions'), ['downloads'])
             self.assertTrue((ROOT/'browser'/kind/'popup.js').is_file())
     def test_manifest_encoding_is_independent_of_system_locale(self):

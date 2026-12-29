@@ -1,10 +1,11 @@
-"""Read-only native registration diagnostics, separate from extension consent."""
+"""Explicit per-user native registration and diagnostics, separate from extension consent."""
 import json
 import os
 from pathlib import Path
 import sys
 from threading import Thread
-from tkinter import ttk
+from tkinter import ttk, messagebox
+import subprocess
 
 from .browser_bridge import HOST, forward
 
@@ -49,7 +50,26 @@ def registration(browser):
         return 'invalid'
 
 
-def browser_rows(app, parent):
+def components(name):
+    exe = Path(sys.executable).resolve()
+    root = exe.parents[3] if sys.platform=='darwin' else exe.parents[1]
+    if not getattr(sys,'frozen',False):
+        root = Path(__file__).resolve().parents[1]/'dist'
+    host = root/'VietFetchHost'/('VietFetchHost.exe' if sys.platform=='win32' else 'VietFetchHost')
+    extension = root/'browser-integration/browser'/('firefox' if name=='Firefox' else 'chromium')
+    if not host.is_file() or host.is_symlink() or not (extension/'manifest.json').is_file():
+        raise FileNotFoundError
+    return host, extension
+
+
+def register(name, host):
+    subprocess.run([str(host),'--register-browser',name.lower(),'--apply'],timeout=20,check=True,
+                   capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    if registration(name)!='registered':
+        raise ValueError
+
+
+def browser_rows(app, parent, enable):
     vi = app.lang == 'vi'
     grid = ttk.Frame(parent, style='Panel.TFrame', padding=10)
     grid.pack(fill='x')
@@ -68,11 +88,44 @@ def browser_rows(app, parent):
     def reset():
         for browser in labels:
             update(browser)
-        note.configure(text='Kiểm tra đăng ký và cầu nối nội bộ. Xác nhận quyền trong tiện ích.'
+        note.configure(text='Chọn Kết nối để đăng ký và mở thư mục tiện ích. Kiểm tra chỉ xác nhận cầu nối nội bộ.'
                        if vi else 'Checks registration and local bridge. Verify permissions in the extension.')
+
+    def connect(name):
+        try:
+            host,extension = components(name)
+        except FileNotFoundError:
+            messagebox.showwarning('VietFetch', 'Thiếu thành phần kết nối. Sao chép cả thư mục VietFetch Preview, gồm VietFetchHost và browser-integration, rồi mở lại ứng dụng.' if vi else
+                                   'Copy the entire VietFetch Preview folder including VietFetchHost and browser-integration, then reopen the app.', parent=parent)
+            return
+        prompt = ('Đăng ký kết nối cho '+name+' và bật tiếp nhận mỗi khi mở VietFetch? Bạn vẫn cần cài tiện ích và cấp quyền tải xuống.' if vi else
+                  'Register '+name+' and enable handoff whenever VietFetch starts? Extension installation and download permission are still required.')
+        if not messagebox.askyesno('VietFetch',prompt+'\n\n'+str(host),parent=parent):
+            return
+        try:
+            register(name,host)
+            enable()
+        except (OSError,ValueError,subprocess.SubprocessError):
+            note.configure(text='Kết nối chưa sẵn sàng. Kiểm tra quyền ghi và đường dẫn đăng ký cũ.' if vi else
+                           'Setup incomplete. Check write permissions and any previous host registration.')
+            return
+        hint = ('about:debugging → This Firefox → Load Temporary Add-on → manifest.json' if name=='Firefox' else
+                ('Bật chế độ nhà phát triển → Tải tiện ích đã giải nén → chọn thư mục vừa mở.' if vi else
+                 'Enable developer mode → Load unpacked → choose the opened folder.'))
+        note.configure(text=hint)
+        try:
+            if sys.platform=='win32':
+                os.startfile(str(extension))
+            else:
+                subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(extension)])
+        except OSError:
+            note.configure(text=str(extension))
 
     def check(name):
         update(name)
+        if registration(name)!='registered':
+            note.configure(text=name+(' · Chọn Kết nối để đăng ký cầu nối trước.' if vi else ' · Click Connect to register first.'))
+            return
         bridge = app.bridge
         if not bridge:
             note.configure(text=app.t('browser_off'))
@@ -96,11 +149,13 @@ def browser_rows(app, parent):
         finish()
 
     for i, (name, page) in enumerate((('Chrome','chrome://extensions'),('Edge','edge://extensions'),
-                                      ('Brave','brave://extensions'),('Firefox','about:addons'))):
+                                      ('Brave','brave://extensions'),('Firefox','about:debugging'))):
         ttk.Label(grid,text=name,width=12,style='Panel.TLabel',font=('TkDefaultFont',10,'bold')).grid(row=i,column=0,sticky='w')
         labels[name] = ttk.Label(grid,style='Panel.TLabel')
         labels[name].grid(row=i,column=1,sticky='w')
         ttk.Label(grid,text=page,style='Panel.TLabel',foreground=app.c['muted']).grid(row=i,column=2,sticky='w',padx=12)
+        ttk.Button(grid,text='Kết nối' if vi else 'Connect',style='Nav.Primary.TButton',
+                   command=lambda browser=name: connect(browser)).grid(row=i,column=4,padx=(6,0))
         ttk.Button(grid,text='Kiểm tra' if vi else 'Check',style='Nav.TButton',
                    command=lambda browser=name: check(browser)).grid(row=i,column=3,pady=3)
     return reset

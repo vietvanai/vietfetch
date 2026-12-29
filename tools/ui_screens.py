@@ -11,7 +11,10 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from flowdown.app import App, human
+from flowdown.app import App, human, default_order
+from flowdown.queue_view import queue_window
+from flowdown.history_view import open_history
+from datetime import datetime,timedelta
 from flowdown.statistics_view import open_statistics
 from flowdown.browser_bridge import Capture
 import threading, math
@@ -27,7 +30,11 @@ def take(window, name):
     window.update()
     rect = (window.winfo_rootx(),window.winfo_rooty(),window.winfo_width(),window.winfo_height())
     area = ','.join(map(str,rect))
-    if sys.platform == 'darwin':
+    if sys.platform == 'win32':
+        from PIL import ImageGrab
+        x,y,w,h=rect
+        ImageGrab.grab(bbox=(x,y,x+w,y+h),all_screens=True).save(f'screens/VietFetch-Win-{name}.png')
+    elif sys.platform == 'darwin':
         subprocess.run(['screencapture','-x','-R'+area,f'screens/VietFetch-Mac-{name}.png'],check=True)
     else:
         subprocess.run(['scrot','-a',area,f'screens/VietFetch-{name}.png'],check=True)
@@ -49,7 +56,12 @@ def main():
             library.save_folder_rules([['docs.example.org','pdf, docx','Công việc'],
                                        ['','zip, tar.gz, 7z','Bản sao lưu'],
                                        ['media.example.org','','Khóa học']])
-            for name,status,mb,pct in [('Ghi âm.wav','completed',90,100),('Ảnh dự án.zip','scheduled',645,0),
+            now = datetime.now()
+            with library.lock,library.db:
+                library.db.executemany('INSERT OR REPLACE INTO traffic_hourly VALUES(?,?,?,?,?)',[
+                    ((now-timedelta(hours=i)).strftime('%Y-%m-%d %H'),speed*40,40,speed*2,1 if i%4==0 else 0)
+                    for i in range(31*24) for speed in [int((7+4*math.cos(i/34)+3*math.sin(i/2))*1024**2)]])
+            for name,status,mb,pct in [('Hướng dẫn.pdf','queued',20,0),('Video 02.mp4','queued',209,0),('Chương 1.zip','queued',148,0),('Ghi âm.wav','completed',90,100),('Ảnh dự án.zip','scheduled',645,0),
                 ('Bộ cài.dmg','paused',800,35),('Giáo trình.pdf','completed',14,100),
                 ('Tư liệu.zip','queued',258,0),('Bài giảng.mp4','downloading',720,42),
                 ('Thiết kế.zip','downloading',512,68)]:
@@ -81,6 +93,25 @@ def main():
                 app.tree.selection_set(key)
                 app.on_select()
                 take(root,'Manager'+suffix)
+                win=app.open_mini(key)
+                win.geometry('414x166+160+120')
+                take(win,'Mini'+suffix)
+                win.destroy()
+                win=app.show_completed([next(r for r in app.current.values() if r['state']=='completed' and r['name'].endswith('pdf'))])
+                win.geometry('434x184+160+120')
+                take(win,'Complete'+suffix)
+                win.destroy()
+                win=queue_window(app,default_order,human)
+                take(win,'Queue'+suffix)
+                win.destroy()
+                win=open_history(app,human)
+                for period in ('day','week','month'):
+                    win.select_period(period)
+                    take(win,'Speed-'+period+suffix)
+                win.destroy()
+                win=app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
+                take(win,'YouTubeReview'+suffix)
+                win.destroy()
                 win = open_statistics(app, human)
                 take(win,'Statistics'+suffix)
                 win.select_period(300)
@@ -132,7 +163,7 @@ def main():
             app.set_filter('active')
             take(root,'Compact')
             app.toggle_theme()
-            if sys.platform == 'darwin':
+            if sys.platform in ('darwin','win32'):
                 return
             app.tree.selection_set(key)
             win=open_rules(app)

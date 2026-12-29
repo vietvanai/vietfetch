@@ -1,11 +1,15 @@
 """Local-first HTTP(S) download engine. Standard library only."""
 from __future__ import annotations
 import concurrent.futures as cf
+from collections import deque
+from .activity import Traffic
+from . import video
 import errno
 import stat
 from email.utils import parsedate_to_datetime
 import math
 import ssl
+from contextlib import ExitStack
 import hashlib
 import http.client
 import json
@@ -32,6 +36,7 @@ ACTIVE = ('queued', 'probing', 'downloading', 'pausing', 'verifying')
 class DownloadError(Exception): pass
 class NeedsLink(DownloadError): pass
 class RangeUnsatisfiable(DownloadError): pass
+class RangeRefused(DownloadError): pass
 class Paused(Exception): pass
 class SegmentAborted(DownloadError): pass
 class TransientError(DownloadError):
@@ -73,10 +78,21 @@ def validate_url(url: str) -> str:
         raise DownloadError('Invalid URL.') from None
     if p.scheme.lower() not in ('http', 'https') or not p.hostname or p.username is not None or p.password is not None or any(ord(c) < 32 or c.isspace() for c in url):
         raise DownloadError('Use a valid HTTP(S) URL without embedded credentials.')
-    return urllib.parse.urlunsplit(p._replace(fragment=''))
+    # Encode IRI components once. Preserve escaped bytes and order in signed links.
+    try:
+        host = p.netloc.encode('idna').decode('ascii') if not p.netloc.isascii() else p.netloc
+        safe = "/%:@!$&'()*+,;=-._~"
+        return urllib.parse.urlunsplit(p._replace(netloc=host,fragment='',
+            path=urllib.parse.quote(p.path,safe=safe),
+            query=urllib.parse.quote(p.query,safe=safe+'?[]')))
+    except UnicodeError:
+        raise DownloadError('Invalid URL.') from None
 
 
 def suggested_name(url: str) -> str:
+    key = video.video_id(url)
+    if key:
+        return 'YouTube-'+key+'.mp4'
     name = urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit('/', 1)[-1])
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .') or 'download'
     if name.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))}:
@@ -126,7 +142,19 @@ class SafeRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-OPENER = urllib.request.build_opener(SafeRedirect())
+def http_opener():
+    # Frozen Python may not find its build machine's OpenSSL CA directory.
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:
+        pass  # Source runs can use the OS trust store alone.
+    else:
+        context.load_verify_locations(cafile=certifi.where())
+    return urllib.request.build_opener(SafeRedirect(), urllib.request.HTTPSHandler(context=context))
+
+
+OPENER = http_opener()
 
 
 def open_http(url, headers=None):
@@ -138,6 +166,8 @@ def open_http(url, headers=None):
         status = e.code
         delay = retry_after_seconds(e.headers.get('Retry-After'))
         e.close()
+        if status in (400,403,405,501) and h.get('Range')=='bytes=0-0':
+            raise RangeRefused(f'HTTP {status}: range probe refused.') from None
         if status == 416: raise RangeUnsatisfiable("HTTP 416: range unavailable.") from None
         if status in (401, 403, 410): raise NeedsLink(f'HTTP {status}: renewed access or link required.') from None
         if status in (408, 429, 500, 502, 503, 504): raise TransientError(f'HTTP {status}: temporary server error.', status, delay) from None
@@ -178,12 +208,17 @@ class Probe:
     identity: str
 
 
-def probe(url):
+def probe(url, stream=None):
     try:
         r = open_http(url, {'Range': 'bytes=0-0'})
-    except RangeUnsatisfiable:
+    except (RangeUnsatisfiable, RangeRefused):
         r = open_http(url)
-    with r:
+    with ExitStack() as probe_scope:
+        # Reuse the first full response, including redirects and one-use links.
+        if r.status==200 and stream is not None:
+            stream.append(r)
+        else:
+            probe_scope.enter_context(r)
         tag = strong_etag(r.headers)
         identity = resource_key(r.geturl())
         if r.status == 206:
@@ -331,12 +366,14 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('balance','INTEGER NOT NULL DEFAULT 0'),('source_digest','TEXT'),('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
+        for col, spec in (('queue_rank','INTEGER'),('balance','INTEGER NOT NULL DEFAULT 0'),('source_digest','TEXT'),('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
         self.db.execute('CREATE INDEX IF NOT EXISTS source_index ON downloads(source_digest)')
         self.db.execute('CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
         self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
+        self.traffic = Traffic(self.db)
+        self.finished = deque(maxlen=100)
         self._recover_publications()
         self.restore_candidates = {
             r['id']: (r['restore_state'] or r['state'], r['retry_at'])
@@ -418,6 +455,34 @@ class Engine:
             for r in rows:
                 if r['id'] in self.progress: r.update(self.progress[r['id']])
             return rows
+
+    def traffic_report(self, period, day):
+        with self.lock:
+            return self.traffic.report(period, day)
+
+    def completed_events(self):
+        with self.lock:
+            result = list(self.finished)
+            self.finished.clear()
+            return result
+
+    def move_queued(self, source, target):
+        """Move to the target slot, never reclassifying priority or resuming jobs."""
+        with self.lock:
+            if self.closed:
+                return False
+            rows = self.db.execute("""SELECT id, priority FROM downloads WHERE state='queued'
+                ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, id""")
+            priorities = dict(rows)
+            if source not in priorities or priorities[source]!=priorities.get(target):
+                return False
+            ids = [k for k,v in priorities.items() if v==priorities[source]]
+            index = ids.index(target)
+            ids.remove(source)
+            ids.insert(index,source)
+            with self.db:
+                self.db.executemany('UPDATE downloads SET queue_rank=? WHERE id=?',enumerate(ids))
+            return True
 
     def settings(self):
         with self.lock: return {'global_limit': self.global_limiter.rate, 'max_retries': self.max_retries}
@@ -530,7 +595,7 @@ class Engine:
             if queue_name is not None:
                 query += ' WHERE queue_name=?'
                 params = (queue_name,)
-            rows = list(self.db.execute(query + ' ORDER BY priority DESC, created, id', params))
+            rows = list(self.db.execute(query + ' ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, id', params))
             if selected is not None:
                 rows = [row for row in rows if row["id"] in selected]
             result = dict(total=len(rows), changed=0, skipped=0, needs_link=0, needs_review=0, schedules_cancelled=0)
@@ -710,6 +775,7 @@ class Engine:
             with self.lock:
                 if self.closed: return
                 self._tick_schedule(time.time())
+                self.traffic.flush()
 
     def _tick_schedule(self, now):
         # Called with engine lock; expire queued windows before dispatching anything.
@@ -742,7 +808,7 @@ class Engine:
         # Caller holds lock. Global cap; at most one active task per host.
         if self.closed: return
         used = {urllib.parse.urlsplit(self.urls[i]).hostname for i in self.workers if i in self.urls}
-        rows = list(self.db.execute("SELECT id,scheduled_at,stop_at FROM downloads WHERE state='queued' ORDER BY priority DESC, created, id"))
+        rows = list(self.db.execute("SELECT id,scheduled_at,stop_at FROM downloads WHERE state='queued' ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, id"))
         for row in rows:
             if len(self.workers) >= self.max_active: break
             id = row['id']
@@ -892,6 +958,9 @@ class Engine:
 
     def _update_progress(self, id, downloaded, total, started, initial, segments=(), worker_bytes=()):
         with self.lock:
+            old = self.progress.get(id)
+            previous = old['downloaded'] if old and old.get('started')==started else initial
+            self.traffic.receive(downloaded-previous)
             elapsed = max(time.monotonic()-started, 0.1)
             self.progress[id] = {'started': started, 'worker_bytes': worker_bytes, 'segments': segments, 'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
 
@@ -947,10 +1016,23 @@ class Engine:
                 self._dispatch()
 
     def _download(self,id,row,url,stop,work):
+        stream = []
+        try:
+            return self._transfer(id,row,url,stop,work,stream)
+        finally:
+            if stream:
+                stream[0].close()
+
+    def _transfer(self,id,row,url,stop,work,stream):
         target = Path(row['target'])
         if os.path.lexists(target): raise DownloadError('Destination exists; no overwrite performed.')
         if stop.is_set(): raise Paused()
-        info = probe(url)
+        key = video.video_id(url)
+        if key=='':
+            raise DownloadError(video.INVALID)
+        if key and row['mode']=='ranged':
+            raise DownloadError('Remote identity changed or cannot be verified. Original partials preserved; use original link or create a new task.')
+        info = Probe(None,None,False,resource_key(url)) if key else probe(url, stream)
         if stop.is_set(): raise Paused()
         if work.is_symlink(): raise DownloadError('Unsafe partial directory.')
         work.mkdir(exist_ok=True)
@@ -968,7 +1050,21 @@ class Engine:
         with self.lock:
             limiter = self.task_limiters[id] = Limiter(self._get(id)['speed_limit'])
         started = time.monotonic(); counts = {}; hashes = {}; plock = threading.Lock()
-        if mode == 'ranged':
+        if key:
+            last = 0
+            def report(n,total):
+                nonlocal last
+                if n>last:
+                    limiter.wait(n-last,stop)
+                    self.global_limiter.wait(n-last,stop)
+                    self._update_progress(id,n,total,started,0)
+                    last=n
+            part = video.download(key,work,report,stop)
+            size = part.stat().st_size
+            report(size,size)
+            info = Probe(size,None,False,info.identity)
+            parts = [part]
+        elif mode == 'ranged':
             for a,b in ranges:
                 f = work/f'{a}-{b}.part'
                 counts[a],hashes[a] = restore_part(f,b-a+1)
@@ -1053,7 +1149,7 @@ class Engine:
             f = work/'single.part'
             if f.is_symlink(): raise DownloadError('Unsafe partial file.')
             if info.total is not None: require_space(target.parent, 2*info.total)
-            with open_http(url) as r:
+            with (stream.pop() if stream else open_http(url)) as r:
                 if r.status != 200: raise DownloadError('Unexpected single-stream response.')
                 total = content_length(r.headers)
                 if info.total is not None and total != info.total: raise DownloadError('File size changed during probe.')
@@ -1112,6 +1208,9 @@ class Engine:
                 finally: os.close(fd)
             except OSError: pass
         self._set(id,state='completed',downloaded=size,total=info.total if info.total is not None else size,actual_hash=digest,error=None,scheduled_at=None,stop_at=None,retry_at=None,publish_hash=None,publish_size=None)
+        with self.lock:
+            self.traffic.completed()
+            self.finished.append(id)
         try: shutil.rmtree(work)
         except OSError: pass
 
@@ -1128,4 +1227,5 @@ class Engine:
         self._scheduler.join()
         for worker in workers: worker.join()
         with self.lock:
+            self.traffic.flush(force=True)
             self.db.close(); self._lockfile.close()

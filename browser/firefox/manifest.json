@@ -2,14 +2,16 @@
   "manifest_version": 2,
   "name": "VietFetch – Gửi liên kết",
   "version": "0.9.0",
-  "description": "Tùy chọn tự bắt lượt tải HTTP(S) và chuyển sang VietFetch sau khi xác nhận. Không đọc cookie.",
+  "description": "Bật nút Tải về trên YouTube và chuyển lượt tải HTTP(S) sang VietFetch sau khi xác nhận.",
   "permissions": [
     "nativeMessaging",
     "storage",
     "contextMenus",
     "activeTab"
   ],
-  "optional_permissions": ["downloads"],
+  "optional_permissions": [
+    "downloads"
+  ],
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -37,5 +39,18 @@
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
     }
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "js": [
+        "video.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

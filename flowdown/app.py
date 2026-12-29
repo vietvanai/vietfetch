@@ -86,6 +86,9 @@ WORDS['en'].update({
 
 from .storage import app_data
 from .browser_bridge import BrowserBridge, Capture
+from . import video
+from .compact import Floating, Mini, Completion, open_completed
+from .queue_view import queue_window, bind_drag, reorder
 from .categories import CATEGORIES, category_for
 
 ASSETS=Path(__file__).resolve().parent/'assets'
@@ -204,7 +207,7 @@ WORDS['en'].update(
 
 
 WORDS['vi'].update(browser_on='Đang nhận liên kết', browser_off='Đã tắt tiếp nhận',
-    capture_title='Tự động bắt lượt tải', capture_setup='Cài tiện ích VietFetch và đăng ký chương trình kết nối cho từng trình duyệt.',
+    capture_title='Tự động bắt lượt tải', capture_setup='Mở trang tiện ích ở trên. Bật chế độ nhà phát triển và tải thư mục đã giải nén. Firefox dùng tiện ích tạm thời trong about:debugging.',
     capture_switch='Bật “Tự động bắt lượt tải” trong tiện ích và cho phép quản lý tải xuống.',
     capture_choice='Chọn Tải ngay hoặc Tải sau trong 90 giây. Nếu bạn đóng cửa sổ hoặc hết giờ, trình duyệt sẽ tải tiếp.',
     capture_scope='Trạng thái bên trên chỉ áp dụng cho ứng dụng VietFetch.')
@@ -223,7 +226,7 @@ def repeat_key(days):
 
 def default_order(rows, view):
     if view == 'queued':
-        return sorted(rows, key=lambda r: (r['state'] == 'retry_wait', -r['priority'], r['created'], r['id']))
+        return sorted(rows, key=lambda r: (r['state'] == 'retry_wait', -r['priority'], r.get('queue_rank') is None, r.get('queue_rank') or 0, r['created'], r['id']))
     if view == 'scheduled':
         return sorted(rows, key=lambda r: (r['scheduled_at'], -r['priority'], r['created'], r['id']))
     return rows
@@ -314,6 +317,7 @@ class App:
         self.full_table = False
         self.show_details = True
         self.history = History()
+        self.mini = self.toast = self.queue_render = self.browser_window = None
         self.render_statistics = None
         layout.restore(self)
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__}'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
@@ -349,6 +353,7 @@ class App:
     def t(self,key): return WORDS[self.lang].get(key,key)
     def status(self,state): return self.t('probe' if state=='probing' else state)
     def build(self):
+        mini_key = self.mini.key if self.mini else None
         opened = tuple(getattr(self, 'monitors', {}))
         self.monitors = {}
         for child in self.root.winfo_children(): child.destroy()
@@ -421,7 +426,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC2", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC3", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -436,6 +441,8 @@ class App:
         self.power_button = ttk.Button(summary_row, text=self.t('disarm' if self.finish_plan else 'power'),
                                        command=self.toggle_shutdown,style='Nav.TButton')
         self.power_button.pack(side='right')
+        ttk.Button(summary_row,text='Thứ tự tải' if self.lang=='vi' else 'Order',style='Nav.TButton',
+                   command=lambda:queue_window(self,default_order,human)).pack(side='right',padx=(6,0))
         ttk.Button(summary_row,text=self.t('rules'),command=lambda:open_rules(self),style='Nav.TButton').pack(side='right',padx=6)
         ttk.Button(summary_row, text='Cột…' if self.lang=='vi' else 'Columns…',
                    style='Nav.TButton', command=lambda: choose_columns(self)).pack(side='right')
@@ -483,6 +490,8 @@ class App:
         self.tree.bind('<Configure>', self.fit_columns)
         self.bars = RowBars(self, scroll, hscroll)
         layout.bind_resize(self)
+        bind_drag(self.tree,lambda:self.filter=='queued' and not self.sort_column,
+                  lambda src,dst:reorder(self,src,dst) or self.root.bell())
         self.column_view = None
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
@@ -512,6 +521,28 @@ class App:
         for download_id in opened:
             self.open_monitor(download_id)
 
+        if mini_key:
+            self.open_mini(mini_key)
+
+    def open_mini(self,key=None):
+        key = key or self.selected
+        if self.closing or key not in self.current:
+            return
+        if self.mini:
+            self.mini.destroy()
+        win = self.mini = Mini(self,key,human,eta)
+        def clear(event):
+            if event.widget is win and self.mini is win:
+                self.mini = None
+        win.bind('<Destroy>',clear,add='+')
+        return win
+
+    def show_completed(self,rows):
+        if self.toast:
+            self.toast.destroy()
+        self.toast = Completion(self,rows,human)
+        return self.toast
+
     def open_monitor(self, download_id=None):
         download_id = download_id or self.selected
         if self.closing or download_id not in self.current:
@@ -528,7 +559,7 @@ class App:
         window.lift()
 
     def modal_open(self):
-        return any(isinstance(w, tk.Toplevel) and not isinstance(w, TransferWindow)
+        return any(isinstance(w, tk.Toplevel) and not isinstance(w, (TransferWindow,Floating))
                    for w in self.root.winfo_children())
 
     def toggle_details(self):
@@ -646,6 +677,12 @@ class App:
         def execute(key):
             if row in self.tree.selection() and row in self.current:
                 self.buttons[key].invoke()
+        if len(self.tree.selection())==1:
+            menu.add_command(label='Cửa sổ nổi' if self.lang=='vi' else 'Mini window',command=lambda:self.open_mini(row))
+            if self.current[row]['state']=='completed':
+                item = self.current[row]
+                menu.add_command(label='Mở tệp…' if self.lang=='vi' else 'Open file…',
+                                 command=lambda:open_completed(self,item,self.root))
         for key in ('monitor', 'resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
             if len(self.tree.selection()) > 1 and key not in ('pause','resume','queue_edit','schedule'):
                 continue
@@ -725,6 +762,10 @@ class App:
         return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and any(search in value.casefold() for value in (r['name'],r['queue_name'],r['origin'],str(Path(r['target']).parent)))
     def refresh(self):
         rows=self.engine.list(); self.current={r['id']:r for r in rows}
+        if self.mini:
+            self.mini.render(self.current.get(self.mini.key))
+        if self.queue_render:
+            self.queue_render()
         self.group_values=[None,'']+sorted({r['queue_name'] for r in rows if r['queue_name']},key=str.casefold)
         if self.queue_filter not in self.group_values: self.queue_filter=None
         choices=[self.t('all_groups'),self.t('ungrouped')]+['# '+v for v in self.group_values[2:]]
@@ -1125,11 +1166,18 @@ class App:
         self.poll_shutdown()
         if self.closing:return
         self._poll_updates()
-        if self.root.state() != 'withdrawn':
+        events = self.engine.completed_events()
+        if self.root.state() != 'withdrawn' or self.mini or events:
             self.refresh()
-        if self.bridge and not self.modal_open():
+        done = [self.current[k] for k in events if k in self.current and self.current[k]['state']=='completed']
+        if done:
+            self.show_completed(done)
+        setup = self.browser_window
+        if self.bridge and (not self.modal_open() or (setup and self.root.grab_current() is setup)):
             url=self.bridge.take()
             if url is not None:
+                if setup:
+                    setup.destroy()
                 self.root.deiconify(); self.root.lift()
                 if isinstance(url, Capture): self.add_dialog(initial_url=url.url, capture=url)
                 elif isinstance(url, list):
@@ -1175,13 +1223,23 @@ class App:
     def browser_dialog(self):
         if self.closing:return
         w=self.dialog(self.t('browser'),720,610); w.minsize(720,610)
-        f=ttk.Frame(w,padding=22); f.pack(fill='both',expand=True)
+        self.browser_window = w
+        def forget(event):
+            if event.widget is w and self.browser_window is w:
+                self.browser_window = None
+        w.bind('<Destroy>',forget,add='+')
+        f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)
         ttk.Label(f,text=self.t('capture_title'),style='Heading.TLabel').pack(anchor='w')
         bar=ttk.Frame(f,style='Panel.TFrame',padding=12); bar.pack(fill='x')
         status=ttk.Label(bar,style='Panel.TLabel',font=('TkDefaultFont',11,'bold'))
         status.pack(side='left')
         ttk.Label(f,text=self.t('capture_scope'),style='Muted.TLabel').pack(anchor='w',pady=(5,12))
-        refresh_checks = browser_rows(self, f)
+        def enable_and_remember():
+            if not self.bridge:
+                self.bridge=BrowserBridge(self.engine.data_dir)
+            self.engine.save_startup_options(self.engine.startup_options()[0],True)
+            update()
+        refresh_checks = browser_rows(self, f, enable_and_remember)
         for i,k in enumerate(('capture_setup','capture_switch','capture_choice'),1):
             line=ttk.Frame(f); line.pack(fill='x',pady=5)
             ttk.Label(line,text=str(i),width=3,foreground=self.c['primary'],font=('TkDefaultFont',11,'bold')).pack(side='left',anchor='n')
@@ -1193,7 +1251,9 @@ class App:
             action.configure(text=self.t('browser_disable' if self.bridge else 'browser_enable'))
         def toggle():
             try:
-                if self.bridge:self._stop_bridge()
+                if self.bridge:
+                    self._stop_bridge()
+                    self.engine.save_startup_options(self.engine.startup_options()[0],False)
                 else:self.bridge=BrowserBridge(self.engine.data_dir)
                 update()
             except (OSError,ValueError):
@@ -1506,6 +1566,14 @@ class App:
             name = path.name
             if len(name)>45:
                 name = name[:28]+'…'+name[-14:]
+            try:
+                is_video = video.video_id(vals['url'].get())
+            except ValueError:
+                is_video = False
+            if is_video:
+                preview.configure(text='YouTube  ·  MP4 có âm thanh  ·  Chỉ tải video bạn được phép lưu.' if self.lang=='vi'
+                                  else 'YouTube  ·  MP4 with audio  ·  Only save videos you have permission to download.')
+                return
             preview.configure(text=f"{self.t(category_for(path.name))}   ·   {name}   ·   {path.parent.name[:22]}")
         vals['destination'].trace_add('write', describe)
         vals['url'].trace_add('write', suggest)
@@ -1514,6 +1582,10 @@ class App:
             try:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
                 if not dest: raise DownloadError('Destination is required.')
+                if video.video_id(url)=='':
+                    raise DownloadError(video.INVALID)
+                if video.video_id(url) and not dest.lower().endswith('.mp4'):
+                    raise DownloadError('Select an MP4 destination for YouTube.')
                 connections, limit = int(vals['connections'].get()), int(vals['limit'].get())*1024
                 if not allow.get() and self.engine.duplicate(url):
                     warn()

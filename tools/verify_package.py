@@ -31,9 +31,11 @@ def verify_registration_preview(host):
 
 
 def smoke(app,host,report):
-    subprocess.run([str(app),'--smoke-test',str(report)],check=True,timeout=90)
+    proc=subprocess.run([str(app),'--smoke-test',str(report)],env=dict(os.environ,VF_PACKAGE_NETWORK_TEST='1'),timeout=120)
+    print(report.read_text(encoding='utf-8'),flush=True)
+    proc.check_returncode()
     result=json.loads(report.read_text(encoding='utf-8'))
-    if not result.get('ok') or result.get('version') != VERSION or result.get('architecture') != platform.machine():
+    if 'https_ui_download' not in result.get('checks',[]) or not result.get('ok') or result.get('version') != VERSION or result.get('architecture') != platform.machine():
         raise RuntimeError('Installed application smoke failed.')
     output=subprocess.run([str(host)],input=struct.pack('=I',0),capture_output=True,timeout=30,check=True).stdout
     if len(output)<4 or struct.unpack('=I',output[:4])[0]!=len(output)-4 or json.loads(output[4:])!={'ok':False,'code':'invalid_request'}:

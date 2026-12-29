@@ -67,6 +67,9 @@ def open_statistics(app, human):
     speeds = cards(('Tốc độ tổng','Trung bình','Cao nhất') if vi else ('Total speed','Average','Peak'))
     lower = ttk.Frame(body)
     lower.pack(side='bottom',fill='x',pady=(10,0))
+    from .history_view import open_history
+    ttk.Button(lower,text='Lịch sử' if app.lang=='vi' else 'History',style='Nav.TButton',
+               command=lambda:(win.destroy(),open_history(app,human))).pack(side='right',padx=4)
     ttk.Button(lower,text=app.t('close'),command=win.destroy).pack(side='right')
     note = ttk.Label(lower,style='Muted.TLabel')
     note.pack(side='left')

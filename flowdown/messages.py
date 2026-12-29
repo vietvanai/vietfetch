@@ -85,6 +85,10 @@ VI = {'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL 
  'VietFetch is closing.': 'VietFetch đang đóng.'}
 
 VI.update({
+    'Public MP4 with audio unavailable. Check the video or use the official download option.': 'Không lấy được MP4 công khai có âm thanh. Kiểm tra video hoặc dùng tùy chọn tải chính thức.',
+    'Video support missing. Reinstall the full VietFetch package.': 'Thiếu thành phần video. Cài lại bộ VietFetch đầy đủ.',
+    'Enter a single YouTube video link.': 'Nhập liên kết của một video YouTube.',
+    'Select an MP4 destination for YouTube.': 'Chọn tên tệp có đuôi .mp4 cho video YouTube.',
     'Choose daily or weekly recurrence.': 'Chọn lặp hằng ngày hoặc hằng tuần.',
     'The stop time must not overlap the next occurrence.': 'Giờ dừng không được sau giờ bắt đầu kỳ kế tiếp.',
     'Could not create the next scheduled download.': 'Đã tải xong nhưng không tạo được lịch tiếp theo.',

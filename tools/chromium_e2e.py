@@ -83,6 +83,41 @@ def registration(tmp, args, cleanup):
     return env, library, profile
 
 
+def verify_video(page,app,engine):
+    # No external requests, real content script, click, native host and desktop.
+    win = app.browser_dialog()
+    app.root.update()
+    player = page.context.new_page()
+    player.set_viewport_size({'width':960,'height':540})
+    fixture = """<!doctype html><html lang="vi"><meta charset="utf-8">
+        <body style="margin:0;background:#121b2c;color:white;font-family:system-ui">
+        <div id="movie_player" style="position:relative;width:960px;height:540px;background:linear-gradient(130deg,#0b172b,#085c62)">
+        <video style="width:100%;height:100%"></video>
+        <div style="position:absolute;top:42%;width:100%;text-align:center">
+        <div style="font-size:32px;font-weight:650">VietFetch</div>
+        <p>Trình phát thử nghiệm · Không kết nối YouTube</p></div></div></body></html>"""
+    player.route('**/*',lambda route:route.fulfill(content_type='text/html',body=fixture))
+    player.goto('https://www.youtube.com/watch?v=VfDemo12345')
+    # Closed shadow root; use the real pointer in the player.
+    overlay=player.locator('#movie_player > div').last
+    player.wait_for_function("document.querySelector('#movie_player').children.length===3")
+    player.evaluate("history.pushState({}, '', '/watch?v=VfDemo54321&list=private'); document.dispatchEvent(new Event('yt-navigate-finish'))")
+    player.wait_for_timeout(950)
+    assert player.locator('#movie_player > div').count()==2
+    Path('screens').mkdir(exist_ok=True)
+    player.screenshot(path='screens/VietFetch-YouTubeButton.png')
+    overlay.click()
+    wait_gui(app.root,lambda:dialog(app.root,'Review browser link'),'video review')
+    review=dialog(app.root,'Review browser link')
+    fields=[w for w in descendants(review) if type(w) is ttk.Entry]
+    assert fields[0].get()=='https://www.youtube.com/watch?v=VfDemo54321',fields[0].get()
+    assert fields[1].get().endswith('YouTube-VfDemo54321.mp4')
+    button(review,'Cancel').invoke()
+    assert not engine.list()
+    player.close()
+    print('PASS: YouTube fixture click after navigation reaches MP4 review through the real host',flush=True)
+
+
 def verify(page, app, engine, server, target):
     def check_status(expected):
         page.get_by_role('button', name='Kiểm tra kết nối').click()
@@ -103,6 +138,7 @@ def verify(page, app, engine, server, target):
     check_status('Đã kết nối. Bạn có thể gửi liên kết.')
     print('Browser native messaging connects only after desktop opt-in.', flush=True)
 
+    verify_video(page,app,engine)
     url = f'http://127.0.0.1:{server.server_port}/file'
     offer('file:///fixture.txt', 'HTTP hoặc HTTPS')
     assert not engine.list() and not server.requested

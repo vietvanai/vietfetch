@@ -52,6 +52,8 @@ class TransferWindow(tk.Toplevel):
         controls = ttk.Frame(body)
         controls.pack(side='bottom', fill='x', pady=(12, 0))
         ttk.Button(controls, text=app.t('close'), command=self.destroy).pack(side='right')
+        ttk.Button(controls,text='Thu nhỏ' if app.lang=='vi' else 'Mini',style='Nav.TButton',
+                   command=lambda:(app.open_mini(self.download_id),self.destroy())).pack(side='right',padx=5)
         self.action = ttk.Button(controls, style='Primary.TButton', command=self.run_action)
         self.action.pack(side='left')
         ttk.Button(controls, text=app.t('speed_edit'),

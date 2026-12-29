@@ -147,7 +147,22 @@ function registerCapture() {
 registerCapture();
 chrome.permissions.onAdded.addListener(registerCapture);
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || message?.action !== 'disableCapture') return;
+  if (sender.id !== chrome.runtime.id) return;
+  if (message?.action === 'video') {
+    // Derive the one permitted URL from the sending tab, never from page data.
+    if (sender.frameId !== 0 || sender.tab?.incognito || !sender.tab) return;
+    let url;
+    try { url = new URL(sender.tab.url || sender.url); } catch (_) { return; }
+    if (!['https://www.youtube.com','https://m.youtube.com','https://youtube.com'].includes(url.origin)) return;
+    const id = url.pathname === '/watch' ? url.searchParams.get('v') :
+        url.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})\/?$/)?.[1];
+    if (!/^[\w-]{11}$/.test(id || '') || id !== message.id) return;
+    chrome.runtime.sendNativeMessage(HOST,{v:1,action:'offer',url:'https://www.youtube.com/watch?v='+id},reply => {
+      respond({queued:!chrome.runtime.lastError && reply?.code === 'queued'});
+    });
+    return true;
+  }
+  if (message?.action !== 'disableCapture') return;
   if (pending.size || disabling) { respond({busy:true}); return; }
   disabling = true;
   permissionEpoch++;
