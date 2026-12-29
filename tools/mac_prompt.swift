@@ -40,7 +40,9 @@ if action == "install-edge" {
     }
     func click(_ x: CGFloat, _ y: CGFloat) {
         for type in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] {
-            CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:CGPoint(x:x,y:y),mouseButton:.left)?.post(tap:.cghidEventTap)
+            let event = CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:CGPoint(x:x,y:y),mouseButton:.left)
+            event?.setIntegerValueField(.mouseEventClickState,value:1)
+            event?.post(tap:.cghidEventTap)
             usleep(90000)
         }
     }
@@ -54,6 +56,8 @@ if action == "install-edge" {
         let req = VNRecognizeTextRequest()
         req.usesCPUOnly = true
         req.recognitionLanguages = ["en-US"]
+        req.minimumTextHeight = 0.006
+        req.usesLanguageCorrection = false
         try VNImageRequestHandler(url:URL(fileURLWithPath:path), options:[:]).perform([req])
         return (req.results ?? []).map { obs in
             let box = obs.boundingBox
@@ -64,6 +68,7 @@ if action == "install-edge" {
     }
     var opened = false
     var navigated = false
+    var attempts = 0
     for i in 0..<24 {
         RunLoop.current.run(until:Date().addingTimeInterval(1))
         guard let edge = NSRunningApplication.runningApplications(withBundleIdentifier:"com.microsoft.edgemac").first else {continue}
@@ -92,8 +97,11 @@ if action == "install-edge" {
         }
         if let dev = texts.first(where: {$0.0.contains("developer mode")}) {
             let box = dev.1
-            let choices = [box.midX,box.minX-26,box.maxX+30,box.minX+163,box.minX+192,box.minX+142]
-            let x = choices[i % choices.count]
+            // Edge 159 places the switch at the right edge of the sidebar.
+            let choices = [box.minX+218,box.midX,box.minX-26,box.maxX+30,box.minX+163,box.minX+192,box.minX+142]
+            let x = choices[attempts % choices.count]
+            attempts += 1
+            print("Developer mode", box, "switch candidate", x)
             if x > 20 && x < screen.width-20 {click(x,box.midY)}
         } else if i == 7 {
             // Fit the sidebar on small displays.
@@ -137,6 +145,18 @@ if action == "toggle" {
     for down in [true,false] {
         CGEvent(keyboardEventSource:nil,virtualKey:49,keyDown:down)?.post(tap:.cghidEventTap)
         usleep(70000)
+    }
+} else if action.hasPrefix("click-switch-") {
+    let coords = action.split(separator:"-")
+    guard coords.count == 4, let x = Int(coords[2]), let y = Int(coords[3]),
+          !labels.contains("allow"), !labels.contains("grant") else { exit(12) }
+    let point = CGPoint(x:CGFloat(x),y:CGFloat(y))
+    guard screen.contains(point) else { exit(13) }
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        let event = CGEvent(mouseEventSource:nil, mouseType:type, mouseCursorPosition:point, mouseButton:.left)
+        event?.setIntegerValueField(.mouseEventClickState,value:1)
+        event?.post(tap:.cghidEventTap)
+        usleep(120000)
     }
 } else if action == "allow" {
     let options = words.indices.filter { ["allow","grant","add"].contains(labels[$0]) }

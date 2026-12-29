@@ -54,6 +54,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/result/'):
             self.server.results.add(self.path)
             self.send_response(204)
+            self.send_header('Access-Control-Allow-Origin','*')
             self.end_headers()
             return
         if self.path in ('/page/accept', '/page/decline', '/page/manual'):
@@ -166,6 +167,18 @@ def first_permission(kind, server):
         shot('startup-error')
         raise
     act('toggle','setup')
+    try:
+        wait_for(lambda:'/result/toggled' in server.results,'Space did not activate switch',4)
+    except AssertionError:
+        # A focused checkbox in a newly opened macOS popup may miss Space.
+        # Use the actual control center, never fixed desktop coordinates.
+        point = wait_for(lambda:next((r for r in server.results if r.startswith('/result/switch-')),None),
+                         'Cannot locate the capture switch',5)
+        x,y = point.split('-')[1:]
+        assert x.isdigit() and y.isdigit()
+        if '/result/toggled' not in server.results:
+            act('click-switch-'+x+'-'+y, 'switch-retry')
+        wait_for(lambda:'/result/toggled' in server.results,'Switch did not receive a user gesture',8)
     act('allow','permission')
     try:
         wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
@@ -229,6 +242,14 @@ def run(kind, binary, tmp, packaged, cleanup):
       }
       if (!ok && !box.checked && !location.hash) {
         box.focus();
+        box.addEventListener('change', event => {
+          if (event.isTrusted && box.checked) chrome.runtime.sendMessage({test:'toggled'});
+        }, {once:true});
+        const rect = box.getBoundingClientRect();
+        const dx = window.mozInnerScreenX ?? (screenX+(outerWidth-innerWidth)/2);
+        const dy = window.mozInnerScreenY ?? (screenY+outerHeight-innerHeight);
+        chrome.runtime.sendMessage({test:'switch',x:Math.round(dx+rect.left+rect.width/2),
+                                    y:Math.round(dy+rect.top+rect.height/2)});
         chrome.runtime.sendMessage({test:'fresh'});
         chrome.permissions.onAdded.addListener(change => {
           if (change.permissions.includes('downloads')) {
@@ -260,11 +281,31 @@ def run(kind, binary, tmp, packaged, cleanup):
     chrome.windows.create({url:chrome.runtime.getURL('popup.html#restart'),type:'popup',
                            width:420,height:640,focused:true});
   }
-  const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
+  // A tab navigation can be throttled while the desktop confirmation is frontmost.
+  const report = label => fetch(base+'/result/'+label, {cache:'no-store'})
+    .catch(() => chrome.tabs.create({url:base+'/result/'+label,active:false}));
+  function verifyFinal(id, key) {
+    let remaining = 60;
+    function sample() {
+      chrome.downloads.search({id}, rows => {
+        const row = rows?.[0];
+        if (!row || !row.url.startsWith(base+'/')) return;
+        if (row.state === 'interrupted' && row.error === 'USER_CANCELED' &&
+            (!row.paused || !row.canResume)) return report(key+'-cancelled');
+        if (row.state === 'complete') return report(key+'-complete');
+        if (--remaining > 0) setTimeout(sample, 500);
+        else report(key+'-timeout-'+row.state+'-'+row.paused+'-'+row.canResume);
+      });
+    }
+    sample();
+  }
   function observe() {
   chrome.downloads.onCreated.addListener(row => {
-    if (row.url?.startsWith(base+'/'))
-      report(row.url.slice(base.length+1)+'-created-'+row.state+'-'+row.bytesReceived);
+    if (row.url?.startsWith(base+'/')) {
+      const key = row.url.slice(base.length+1);
+      report(key+'-created-'+row.state+'-'+row.bytesReceived);
+      verifyFinal(row.id,key);
+    }
   });
   chrome.downloads.onChanged.addListener(delta => {
     if (!delta.state && !delta.paused && !delta.error) return;
@@ -276,7 +317,11 @@ def run(kind, binary, tmp, packaged, cleanup):
       if (key === 'manual' && row.paused && !manualStarted) {
         manualStarted = true;
         fetch(base+'/manual-ready').then(r => {
-          if (r.ok) chrome.downloads.cancel(row.id);
+          if (r.ok) chrome.downloads.cancel(row.id, () => {
+            if (chrome.runtime.lastError) return report('manual-cancel-error');
+            report('manual-command-complete');
+            verifyFinal(row.id,key);
+          });
           else report('manual-timeout');
         }).catch(() => report('manual-network-error'));
       }
@@ -306,6 +351,8 @@ def run(kind, binary, tmp, packaged, cleanup):
     if (!first || sender.id !== chrome.runtime.id) return;
     if (message.test === 'restart-ui') report('restart-ui');
     if (message.test === 'fresh') report('new-profile');
+    if (message.test === 'switch') report('switch-'+message.x+'-'+message.y);
+    if (message.test === 'toggled') report('toggled');
     if (message.test === 'persisted') {
       report('persisted');
       if (recovering) begin();
@@ -402,7 +449,7 @@ def run(kind, binary, tmp, packaged, cleanup):
     try:
         if first and kind == 'edge':
             Path('screens').mkdir(exist_ok=True)
-            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=150)
+            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=210)
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
@@ -461,7 +508,7 @@ def run(kind, binary, tmp, packaged, cleanup):
             else:
                 item.decline()
         assert manual is not None
-        wait_for(lambda: '/result/manual-cancelled' in server.results,'Browser did not cancel manual item')
+        wait_for(lambda: '/result/manual-cancelled' in server.results,'Browser did not cancel manual item',45)
         wait_for(lambda: not manual.pending(),'Cancelled browser item still offered to the user',10)
         assert manual.commit(lambda: engine.add(manual.url,tmp/'unexpected.bin')) is None
         wait_for(lambda: target.is_file(),'Engine did not complete')
