@@ -181,10 +181,12 @@ def first_permission(kind, server):
         wait_for(lambda:'/result/toggled' in server.results,'Switch did not receive a user gesture',8)
     act('allow','permission')
     try:
-        wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
+        wait_for(lambda:'/result/persisted' in server.results,'Prompt still visible',10)
     except AssertionError:
-        shot('reload-error')
-        raise
+        # Only retry after rechecking the visible permission text and active browser.
+        result = subprocess.run(['./mac_prompt','allow',shot('permission-recheck')])
+        print('Prompt recheck:',result.returncode)
+        wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
     shot('enabled')
     print('Permission granted and verified after page reload')
 
@@ -439,7 +441,7 @@ def run(kind, binary, tmp, packaged, cleanup):
                    '--no-first-run','--no-default-browser-check','about:blank']
     if mac and not firefox:
         # Virtual Mac displays can lack EGL. Keep the real window and permissions UI.
-        command.insert(1,'--disable-gpu')
+        command[1:1] = ['--disable-gpu','--force-renderer-accessibility']
     if first and kind == 'edge':
         command.remove('--load-extension='+str(extension))
         command[-1] = 'edge://extensions/'
@@ -449,6 +451,8 @@ def run(kind, binary, tmp, packaged, cleanup):
     try:
         if first and kind == 'edge':
             Path('screens').mkdir(exist_ok=True)
+            # Let Edge finish creating a window on a cold VM before scanning its controls.
+            time.sleep(6)
             subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=210)
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),

@@ -24,6 +24,28 @@ if action == "quit" || action == "pid" {
     exit(0)
 }
 let screen = CGDisplayBounds(CGMainDisplayID())
+// Only use AXPress on the expected control belonging to the active test browser.
+func pressControl(_ point: CGPoint, roles: Set<String>, titles: Set<String> = []) -> Bool {
+    guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication else { return false }
+    let system = AXUIElementCreateSystemWide()
+    var control: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x),Float(point.y), &control) == .success,
+          let node = control else { return false }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(node,&owner) == .success, owner == front.processIdentifier else {return false}
+    func read(_ attribute: String) -> String {
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(node,attribute as CFString,&value)
+        return value as? String ?? ""
+    }
+    let role = read(kAXRoleAttribute)
+    guard roles.contains(role) else {return false}
+    let title = read(kAXTitleAttribute).lowercased()
+    if !titles.isEmpty && !titles.contains(title) {return false}
+    let ok = AXUIElementPerformAction(node,kAXPressAction as CFString) == .success
+    print("Native test control",role,"pressed",ok)
+    return ok
+}
 if action == "install-edge" {
     // Disposable profile only. Use the built-in Extensions UI and macOS folder picker.
     let folder = URL(fileURLWithPath:CommandLine.arguments[2]).standardizedFileURL
@@ -102,7 +124,11 @@ if action == "install-edge" {
             let x = choices[attempts % choices.count]
             attempts += 1
             print("Developer mode", box, "switch candidate", x)
-            if x > 20 && x < screen.width-20 {click(x,box.midY)}
+            if x > 20 && x < screen.width-20 {
+                if !pressControl(CGPoint(x:x,y:box.midY),roles:["AXCheckBox","AXSwitch"]) {
+                    click(x,box.midY)
+                }
+            }
         } else if i == 7 {
             // Fit the sidebar on small displays.
             key(27,.maskCommand)
@@ -152,6 +178,7 @@ if action == "toggle" {
           !labels.contains("allow"), !labels.contains("grant") else { exit(12) }
     let point = CGPoint(x:CGFloat(x),y:CGFloat(y))
     guard screen.contains(point) else { exit(13) }
+    if pressControl(point,roles:["AXCheckBox","AXSwitch"]) {exit(0)}
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
         let event = CGEvent(mouseEventSource:nil, mouseType:type, mouseCursorPosition:point, mouseButton:.left)
         event?.setIntegerValueField(.mouseEventClickState,value:1)
@@ -164,8 +191,11 @@ if action == "toggle" {
     guard options.count == 1, labels.contains(where: { $0.contains("download") }) else { exit(4) }
     let box = words[options[0]].boundingBox
     let point = CGPoint(x:box.midX*screen.width, y:(1-box.midY)*screen.height)
+    if pressControl(point,roles:["AXButton"],titles:["allow","grant","add"]) {exit(0)}
     for event in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource:nil,mouseType:event,mouseCursorPosition:point,mouseButton:.left)?.post(tap:.cghidEventTap)
+        let click = CGEvent(mouseEventSource:nil,mouseType:event,mouseCursorPosition:point,mouseButton:.left)
+        click?.setIntegerValueField(.mouseEventClickState,value:1)
+        click?.post(tap:.cghidEventTap)
         usleep(100000)
     }
 }
