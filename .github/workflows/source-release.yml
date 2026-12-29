@@ -1,0 +1,76 @@
+name: Publish VietFetch RC2 source only
+on:
+  push:
+    branches: [publish-source/v0.9.0-rc.2]
+permissions: {}
+env:
+  TARGET: 4673c3b821c917325fcf8249d42561bfea8ec668
+  TAG: v0.9.0-rc.2
+jobs:
+  source:
+    if: github.repository == 'vietvanai/vietfetch' && github.event.created && github.actor == 'vietvanai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check the reviewed tree and source CI results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = ab6ac6245d69997702835b1ceb78620211f9c2c6
+          for run in 52573722368 52573722567; do
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.head_sha + ":" + .conclusion')" = "$TARGET:success"
+          done
+          test "$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq length)" = 0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - name: Assemble verified source and offline page
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(git rev-parse HEAD^{tree})" = ab6ac6245d69997702835b1ceb78620211f9c2c6
+          git archive --format=zip --prefix=VietFetch-0.9.0-RC2/ --output="$RUNNER_TEMP/VietFetch-0.9.0-RC2-source.zip" "$TARGET"
+          python3 -I site/export.py "$RUNNER_TEMP/VietFetch-page"
+          cp LICENSE NOTICE.md "$RUNNER_TEMP/VietFetch-page/"
+          cd "$RUNNER_TEMP"
+          zip -qr VietFetch-0.9.0-RC2-project-page.zip VietFetch-page
+          for bundle in VietFetch-*.zip; do unzip -tq "$bundle"; done
+          sha256sum VietFetch-*.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish this exact source preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > notes.md <<'NOTES'
+          ## Try VietFetch 0.9.0 RC2
+
+          **Source preview for testing.** Download **VietFetch-0.9.0-RC2-source.zip**, extract it, then follow the [Windows and macOS quick start](https://github.com/vietvanai/vietfetch/blob/v0.9.0-rc.2/README.md). Use Python 3.12 with Tk and a separate test library.
+
+          - See transfer speeds and progress for each segment.
+          - Schedule recurring downloads and sort files by domain or extension.
+          - Review duplicates and optional browser handoff before committing a download.
+          - Switch languages and resize the desktop down to 1000 × 650.
+
+          Back up your FlowDown library and partial downloads first. No native installers are included. Windows signing, macOS notarization and real-device acceptance remain outstanding. Leave operating system protections enabled.
+
+          ## Dùng thử bằng tiếng Việt
+
+          Tải **VietFetch-0.9.0-RC2-source.zip**, giải nén và xem [hướng dẫn tiếng Việt](https://github.com/vietvanai/vietfetch/blob/v0.9.0-rc.2/README.vi.md). Nên dùng Python 3.12 có Tk và thư viện thử riêng. Sao lưu thư viện FlowDown cùng các tệp tải dở trước khi nâng cấp. Bản thử này chỉ cung cấp mã nguồn.
+
+          **VietFetch-0.9.0-RC2-project-page.zip** contains the offline project page. Extract it and open index.html. Đây là trang giới thiệu ngoại tuyến, chỉ cần giải nén và mở index.html.
+
+          [Source checks](https://github.com/vietvanai/vietfetch/actions/runs/52573722368) · [Layout tests](https://github.com/vietvanai/vietfetch/actions/runs/52573722567) · [Changes](https://github.com/vietvanai/vietfetch/blob/v0.9.0-rc.2/CHANGELOG.md) · [Feedback](https://github.com/vietvanai/vietfetch/issues/new/choose)
+          NOTES
+          gh release create "$TAG" --target "$TARGET" --prerelease --latest=false \
+            --title 'VietFetch 0.9.0 RC2 · Source preview' --notes-file notes.md \
+            VietFetch-0.9.0-RC2-source.zip VietFetch-0.9.0-RC2-project-page.zip SHA256SUMS.txt
