@@ -75,9 +75,13 @@ def main():
             root.update()
             app.set_filter('active')
             take(root,'Compact')
+            app.toggle_theme()
+            app.browser_dialog()
+            win=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+            take(win,'Handoff')
+            win.destroy()
             if sys.platform == 'darwin':
                 return
-            app.toggle_theme()
             app.tree.selection_set(key)
             win=open_rules(app)
             take(win,'Rules')

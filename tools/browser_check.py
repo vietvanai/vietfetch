@@ -88,6 +88,43 @@ class FixtureServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address
 
 
+def confirm_in_app(engine, item, target, kind):
+    """Exercise the actual desktop confirmation for a local fixture only."""
+    import tkinter as tk
+    from tkinter import ttk
+    from flowdown.app import App
+    from tools.ui_screens import take
+
+    def controls(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from controls(child)
+
+    root = tk.Tk()
+    try:
+        root.geometry('1000x650+5+28')
+        app = App(root, engine, 'vi', 'light')
+        root.geometry('1000x650+5+28')
+        root.update()
+        app.add_dialog(initial_url=item.url, capture=item)
+        dialog = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        dialog.attributes('-topmost', True)
+        dialog.update()
+        entries = [w for w in controls(dialog) if type(w) is ttk.Entry]
+        assert entries[0].instate(['readonly']) and entries[0].get() == item.url
+        button = next(w for w in controls(dialog) if isinstance(w,ttk.Button)
+                      and w.cget('text') == app.t('start'))
+        assert button.winfo_ismapped() and button.winfo_rooty()+button.winfo_height() <= dialog.winfo_rooty()+dialog.winfo_height()
+        Path('screens').mkdir(exist_ok=True)
+        take(dialog, kind.title()+'-Review')
+        entries[1].delete(0,'end')
+        entries[1].insert(0,str(target))
+        button.invoke()
+        assert item.accepted and item.done.is_set()
+    finally:
+        root.destroy()
+
+
 def run(kind, binary, tmp, packaged, cleanup):
     # Isolate the OS registration, browser profile and download directory.
     home = tmp/'home'
@@ -228,7 +265,10 @@ def run(kind, binary, tmp, packaged, cleanup):
             assert item.url not in received
             received.add(item.url)
             if item.url.endswith('/accept'):
-                assert item.commit(lambda: engine.add(item.url,target))
+                if mac:
+                    confirm_in_app(engine, item, target, kind)
+                else:
+                    assert item.commit(lambda: engine.add(item.url,target))
             elif item.url.endswith('/manual'):
                 manual = item
                 server.manual_ready.set()

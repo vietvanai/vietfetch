@@ -21,12 +21,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15-intel]
+        os: [macos-15, macos-15-intel]
         browser: [edge, brave, firefox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     env:
-      TARGET_ARCH: ${{ matrix.os == 'macos-26' && 'arm64' || 'x64' }}
+      TARGET_ARCH: ${{ matrix.os == 'macos-15' && 'arm64' || 'x64' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,3 +64,11 @@ jobs:
             --add-data browser/firefox/manifest.json:browser/firefox launch_host.py
       - name: Verify acceptance, fallback and cancellation with real downloads
         run: python -u tools/browser_check.py "${{ matrix.browser }}" "$VF_BIN" --host dist/VietFetchHost/VietFetchHost
+      - name: Save browser confirmation screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietFetch-review-${{ matrix.os }}-${{ matrix.browser }}
+          path: screens/*.png
+          if-no-files-found: warn
+          retention-days: 14

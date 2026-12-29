@@ -200,6 +200,16 @@ WORDS['en'].update(
     schedule_hint='Keep the app open. After restart, schedules require a saved URL and queue restoration or manual confirmation.')
 
 
+WORDS['vi'].update(browser_on='Đang nhận liên kết', browser_off='Đã tắt tiếp nhận',
+    capture_title='Tự động bắt lượt tải', capture_setup='Cài tiện ích VietFetch và đăng ký chương trình kết nối cho từng trình duyệt.',
+    capture_switch='Bật “Tự động bắt lượt tải” trong tiện ích và cho phép quản lý tải xuống.',
+    capture_choice='Chọn Tải ngay hoặc Tải sau trong 90 giây. Nếu bạn đóng cửa sổ hoặc hết giờ, trình duyệt sẽ tải tiếp.',
+    capture_scope='Trạng thái bên trên chỉ áp dụng cho ứng dụng VietFetch.')
+WORDS['en'].update(browser_on='Listening for links', browser_off='Handoff disabled',
+    capture_title='Automatic download capture', capture_setup='Install the extension and register the native host for each browser.',
+    capture_switch='Enable automatic capture in the extension and grant permission to manage downloads.',
+    capture_choice='Choose a download option within 90 seconds. Closing the window or letting the timer expire resumes the browser download.',
+    capture_scope='The status above applies to the VietFetch desktop app only.')
 WORDS['vi'].update(in_browser='Dùng trình duyệt', captured='Trình duyệt đang tạm dừng. Còn {n} giây để chọn VietFetch. Đóng cửa sổ để tiếp tục trong trình duyệt.')
 WORDS['en'].update(in_browser='Use browser', captured='Browser download paused. Choose VietFetch within {n} seconds. Close to resume in your browser.')
 
@@ -1107,13 +1117,21 @@ class App:
             self._stop_bridge()
     def browser_dialog(self):
         if self.closing:return
-        w=self.dialog(self.t('browser'),580,340); w.minsize(540,320)
+        w=self.dialog(self.t('browser'),600,445); w.minsize(580,430)
         f=ttk.Frame(w,padding=22); f.pack(fill='both',expand=True)
-        ttk.Label(f,text=self.t('browser'),style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(f,text=self.t('browser_hint'),wraplength=510,justify='left').pack(anchor='w',pady=(12,12))
-        status=ttk.Label(f,text='',wraplength=510); status.pack(anchor='w',pady=6)
+        ttk.Label(f,text=self.t('capture_title'),style='Heading.TLabel').pack(anchor='w')
+        ttk.Label(f,text='Chrome   ·   Edge   ·   Brave   ·   Firefox',style='Muted.TLabel').pack(anchor='w',pady=(4,14))
+        bar=ttk.Frame(f,style='Panel.TFrame',padding=12); bar.pack(fill='x')
+        status=ttk.Label(bar,style='Panel.TLabel',font=('TkDefaultFont',11,'bold'))
+        status.pack(side='left')
+        ttk.Label(f,text=self.t('capture_scope'),style='Muted.TLabel').pack(anchor='w',pady=(5,12))
+        for i,k in enumerate(('capture_setup','capture_switch','capture_choice'),1):
+            line=ttk.Frame(f); line.pack(fill='x',pady=5)
+            ttk.Label(line,text=str(i),width=3,foreground=self.c['primary'],font=('TkDefaultFont',11,'bold')).pack(side='left',anchor='n')
+            ttk.Label(line,text=self.t(k),wraplength=490,justify='left').pack(side='left')
         def update():
-            status.configure(text=self.t('browser_on' if self.bridge else 'browser_off'))
+            status.configure(text=self.t('browser_on' if self.bridge else 'browser_off'),
+                             foreground=self.c['primary' if self.bridge else 'muted'])
             action.configure(text=self.t('browser_disable' if self.bridge else 'browser_enable'))
         def toggle():
             try:
@@ -1121,10 +1139,10 @@ class App:
                 else:self.bridge=BrowserBridge(self.engine.data_dir)
                 update()
             except (OSError,ValueError):
-                status.configure(text=self.t('browser_failed'))
+                status.configure(text=self.t('browser_failed'),foreground=self.c['danger'],wraplength=300)
         row=ttk.Frame(f); row.pack(side='bottom',fill='x')
         ttk.Button(row,text=self.t('close'),command=w.destroy).pack(side='right')
-        action=ttk.Button(row,style='Primary.TButton',command=toggle); action.pack(side='right',padx=8)
+        action=ttk.Button(bar,style='Primary.TButton',command=toggle); action.pack(side='right')
         update()
     def settings_dialog(self):
         if self.closing:return
@@ -1309,7 +1327,7 @@ class App:
         win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
     def add_dialog(self,initial_url=None,capture=None):
         if self.closing:return
-        w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),680,630); w.minsize(650,610); f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
+        w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),680,630); w.minsize(650,610); f=ttk.Frame(w,padding=(20,10 if capture else 20)); f.pack(fill='both',expand=True)
         vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
         for i,k in enumerate(vals):
             ttk.Label(f,text=self.t(k)).grid(row=i*2,column=0,columnspan=2,sticky='w',pady=(7,3)); ent=ttk.Entry(f,textvariable=vals[k]); ent.grid(row=i*2+1,column=0,sticky='ew',padx=(0,8));
@@ -1340,17 +1358,24 @@ class App:
                 if not capture.pending():
                     w.destroy()
                     return
-                self_hint.configure(text=self.t('captured').format(n=max(1,int(capture.deadline-time.monotonic()+.99))))
+                remaining = max(1,int(capture.deadline-time.monotonic()+.99))
+                timer_bar.configure(value=remaining)
+                self_hint.configure(text=self.t('captured').format(n=remaining),
+                                    foreground=self.c['danger' if remaining <= 10 else 'primary'])
                 timer = w.after(300,countdown)
             def end_review(event):
                 if event.widget is w:
                     if timer is not None: w.after_cancel(timer)
                     capture.decline()
             w.bind('<Destroy>',end_review,add='+')
-            self_hint = ttk.Label(f,wraplength=590,style='Muted.TLabel')
-            self_hint.grid(row=11,column=0,columnspan=2,sticky='w')
+            notice = ttk.Frame(f,style='Panel.TFrame',padding=(10,7))
+            notice.grid(row=11,column=0,columnspan=2,sticky='ew')
+            self_hint = ttk.Label(notice,wraplength=590,style='Panel.TLabel')
+            self_hint.pack(anchor='w')
+            timer_bar = ttk.Progressbar(notice,maximum=90)
+            timer_bar.pack(fill='x',pady=(5,0))
             error.configure(text='')
-            w.geometry('680x660')
+            w.geometry('680x640')
             countdown()
             if not capture.pending(): return
         rules = self.engine.folder_rules()

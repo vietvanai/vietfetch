@@ -142,6 +142,8 @@ class TestDesktop(unittest.TestCase):
             dest.delete(0, 'end')
             dest.insert(0, str(target))
             checksum.insert(0, SHA)
+            timer = next(x for x in descendants(w) if isinstance(x,ttk.Progressbar))
+            self.assertTrue(0 < float(timer['value']) <= 90)
             self.assertTrue(capture.pending())
             self.assertEqual(self.server.requested, [])
             action = 'Add and download' if accept else 'Use browser'
