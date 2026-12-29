@@ -62,28 +62,48 @@ if action == "install-edge" {
         }
     }
     var opened = false
-    for i in 0..<10 {
-        sleep(1)
-        guard NSWorkspace.shared.frontmostApplication?.localizedName == "Microsoft Edge" else {continue}
+    var navigated = false
+    for i in 0..<24 {
+        RunLoop.current.run(until:Date().addingTimeInterval(1))
+        guard let edge = NSRunningApplication.runningApplications(withBundleIdentifier:"com.microsoft.edgemac").first else {continue}
+        if !edge.isActive {
+            _ = edge.activate(options:[.activateIgnoringOtherApps])
+            continue
+        }
+        if !navigated {
+            key(37,.maskCommand)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("edge://extensions/",forType:.string)
+            key(9,.maskCommand)
+            key(36)
+            navigated = true
+            continue
+        }
         let texts = try scan("extensions")
         if let load = texts.first(where: {$0.0.contains("load unpacked")}) {
             click(load.1.midX,load.1.midY)
             opened = true
             break
         }
-        guard texts.contains(where: {$0.0.contains("extensions")}) else {continue}
+        guard texts.contains(where: {$0.0.contains("extensions")}) else {
+            if i == 9 { navigated = false }
+            continue
+        }
         if let dev = texts.first(where: {$0.0.contains("developer mode")}) {
             let box = dev.1
             let choices = [box.midX,box.minX-26,box.maxX+30,box.minX+163,box.minX+192,box.minX+142]
             let x = choices[i % choices.count]
             if x > 20 && x < screen.width-20 {click(x,box.midY)}
-        } else if i == 3 {
+        } else if i == 7 {
             // Fit the sidebar on small displays.
             key(27,.maskCommand)
             key(27,.maskCommand)
         }
     }
-    guard opened else {exit(10)}
+    if !opened {
+        _ = try scan("blocked")
+        exit(10)
+    }
     sleep(2)
     let picker = try scan("choose-folder")
     guard picker.contains(where: {["open","select","choose","select folder"].contains($0.0)}) else {exit(11)}
