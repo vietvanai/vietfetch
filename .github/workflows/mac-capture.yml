@@ -52,7 +52,7 @@ jobs:
           lipo -archs "$bin"
           lipo "$bin" -verify_arch "$(uname -m)"
           echo "VF_BIN=$bin" >> "$GITHUB_ENV"
-      - name: Prepare first-use driver on macOS 26
+      - name: Prepare permission and restart checks on macOS 26
         if: matrix.os == 'macos-26'
         run: |
           swiftc tools/mac_prompt.swift -o mac_prompt

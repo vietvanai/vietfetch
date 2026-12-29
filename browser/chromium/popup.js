@@ -12,7 +12,13 @@ const messages = {
   invalid_request: 'Nhập URL HTTP hoặc HTTPS trực tiếp, không kèm thông tin đăng nhập.',
   unauthorized: 'Bật lại kết nối trong VietFetch.'
 };
+const connection = document.getElementById('connection');
+function connectionStatus(state, label) {
+  connection.className = state;
+  connection.textContent = label;
+}
 function send(action, url) {
+  connectionStatus('checking','Đang kiểm tra');
   buttons.forEach(b => b.disabled = true);
   status.textContent = 'Đang kết nối…';
   const message = {v: 1, action};
@@ -22,6 +28,13 @@ function send(action, url) {
     // Do not echo browser errors, paths or potentially secret-bearing URLs.
     const error = chrome.runtime.lastError;
     buttons.forEach(b => b.disabled = false);
+    if (error || ['disabled','unavailable','unauthorized'].includes(reply?.code)) {
+      connectionStatus('offline','Chưa kết nối');
+    } else if (['ready','queued','busy'].includes(reply?.code)) {
+      connectionStatus('ready','Đã kết nối');
+    } else {
+      connectionStatus('unknown','Cần kiểm tra');
+    }
     if (action === 'offer_many' && !error && reply?.code === 'queued') {
       document.getElementById('detected').selectedIndex = -1;
       multi.hidden = true;
@@ -98,8 +111,8 @@ if (toggle && chrome.permissions) {
     toggle.disabled = false;
     toggle.checked = enabled;
     note.textContent = enabled
-      ? 'Đang bật · Xác nhận trong VietFetch hoặc chọn Dùng trình duyệt.'
-      : 'Đang tắt · Bật và chọn Cho phép để gửi lượt tải HTTP(S) tới VietFetch.';
+      ? 'Đã cấp quyền tải xuống. VietFetch sẽ hỏi trước khi nhận tệp.'
+      : 'Chưa cấp quyền. Bật công tắc và chọn Cho phép để bắt lượt tải HTTP(S).';
   }
   function sync(message = '') {
     chrome.permissions.contains(permission, enabled => {
@@ -113,6 +126,14 @@ if (toggle && chrome.permissions) {
     });
   }
   sync();
+  // Read the browser's actual permission after a restored page becomes active.
+  if (typeof window !== 'undefined') window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      connectionStatus('unknown','Chưa kiểm tra');
+      status.textContent = 'Nhấn Kiểm tra kết nối để cập nhật trạng thái VietFetch.';
+      sync();
+    }
+  });
   function permissionChanged(change) {
     if (change.permissions?.includes('downloads')) sync();
   }

@@ -4,6 +4,25 @@ import Vision
 guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
       CommandLine.arguments.count == 3 else { exit(2) }
 let action = CommandLine.arguments[1]
+if action == "quit" || action == "pid" {
+    let binary = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath().path
+    guard binary.hasPrefix("/Applications/"),
+          ["Microsoft Edge","Brave Browser","firefox"].contains((binary as NSString).lastPathComponent) else { exit(5) }
+    let matches = NSWorkspace.shared.runningApplications.filter {
+        $0.executableURL?.resolvingSymlinksInPath().path == binary
+    }
+    guard matches.count == 1, let app = matches.first else { exit(6) }
+    print(app.processIdentifier)
+    if action == "quit" {
+        guard app.terminate() else { exit(7) }
+        let deadline = Date().addingTimeInterval(30)
+        while !app.isTerminated && Date() < deadline {
+            RunLoop.current.run(until:Date().addingTimeInterval(0.1))
+        }
+        guard app.isTerminated else { exit(8) }
+    }
+    exit(0)
+}
 let screen = CGDisplayBounds(CGMainDisplayID())
 let image = URL(fileURLWithPath: CommandLine.arguments[2])
 let request = VNRecognizeTextRequest()

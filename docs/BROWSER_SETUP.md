@@ -142,3 +142,10 @@ Workflow **VietFetch browser capture** chạy bốn trình duyệt tách biệt.
 Cần kiểm tra riêng trên hồ sơ thử sạch trước khi phát hành. Bật và tắt quyền ngay trong cửa sổ tiện ích, kiểm tra hộp thoại đếm ngược 90 giây, thử tải không hỗ trợ Range, đóng ứng dụng giữa chừng và kiểm tra đăng ký native host trên từng hệ điều hành.
 
 [Kết quả chạy bốn trình duyệt](https://github.com/vietvanai/vietfetch/actions/runs/52136032941) trên Chrome for Testing 159.0.8154.112, Edge 159.0.4402.72, Brave 159.1.101.68 và Firefox 161.0.
+
+### Kiểm tra sau khi khởi động lại trình duyệt
+
+- Công tắc **Tự động bắt lượt tải** đọc quyền tải xuống của hồ sơ hiện tại. Nhấn **Kiểm tra kết nối** để kiểm tra riêng chương trình kết nối và ứng dụng. Trạng thái trên đầu cửa sổ phản ánh lần kiểm tra gần nhất.
+- Nếu quyền còn bật nhưng ứng dụng chưa kết nối, mở VietFetch và bật tiếp nhận ở mục **Trình duyệt**. Có thể bật tiếp nhận khi khởi động trong **Cài đặt tải**.
+- Bản Firefox nạp tạm qua about:debugging bị gỡ khi thoát. Khi thử lại, nạp cùng tiện ích trong cùng hồ sơ và kiểm tra công tắc. Nếu quyền đã bị thu hồi, cần cấp lại trong Firefox. Không thay đổi yêu cầu chữ ký của trình duyệt.
+- GitHub Actions trên macOS 26 kiểm tra thoát ứng dụng, thay đổi PID, trạng thái quyền trước tương tác và tệp tải sau khi mở lại. Edge và Brave dùng cùng đường dẫn tiện ích giải nén. Firefox dùng web-ext nạp lại tiện ích tạm cùng hồ sơ. Kết quả này không xác nhận hành vi của tiện ích cài từ cửa hàng.

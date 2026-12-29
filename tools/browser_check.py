@@ -25,11 +25,14 @@ DATA = bytes(range(256)) * 16384
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == '/go':
-            ready = self.server.granted.wait(60)
-            self.send_response(204 if ready else 408)
-            self.send_header('Access-Control-Allow-Origin', '*')
+        if self.path == '/phase':
+            body = b'restart' if self.server.restarted else b'initial'
+            self.send_response(200)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Access-Control-Allow-Origin','*')
+            self.send_header('Content-Length',str(len(body)))
             self.end_headers()
+            self.wfile.write(body)
             return
         if self.path == '/manual-ready':
             ready = self.server.manual_ready.wait(45)
@@ -157,8 +160,7 @@ def first_permission(kind, server):
         shot('reload-error')
         raise
     shot('enabled')
-    server.granted.set()
-    print('PASS first permission: initially off, approved, retained after reload')
+    print('Permission granted and verified after page reload')
 
 
 def run(kind, binary, tmp, packaged, cleanup):
@@ -181,7 +183,7 @@ def run(kind, binary, tmp, packaged, cleanup):
     server = FixtureServer(('127.0.0.1',0), Handler)
     server.results = set()
     server.manual_ready = threading.Event()
-    server.granted = threading.Event()
+    server.restarted = False
     first = mac and os.environ.get('VF_FIRST_PERMISSION') == '1'
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}'
@@ -205,6 +207,13 @@ def run(kind, binary, tmp, packaged, cleanup):
     if (box.disabled) return;
     clearInterval(ready);
     chrome.permissions.contains({permissions:['downloads']}, ok => {
+      if (location.hash === '#restart') {
+        if (ok && box.checked) {
+          document.getElementById('check').click();
+          chrome.runtime.sendMessage({test:'restart-ui'});
+        }
+        return;
+      }
       if (!ok && !box.checked && !location.hash) {
         box.focus();
         chrome.runtime.sendMessage({test:'fresh'});
@@ -231,7 +240,13 @@ def run(kind, binary, tmp, packaged, cleanup):
     started.add(key);
     chrome.tabs.create({url:base+'/page/'+key});
   }
-  let manualStarted = false;
+  let manualStarted = false, shown = false;
+  function showState() {
+    if (!first || shown) return;
+    shown = true;
+    chrome.windows.create({url:chrome.runtime.getURL('popup.html#restart'),type:'popup',
+                           width:420,height:640,focused:true});
+  }
   const report = label => chrome.tabs.create({url:base+'/result/'+label,active:false});
   function observe() {
   chrome.downloads.onCreated.addListener(row => {
@@ -244,6 +259,7 @@ def run(kind, binary, tmp, packaged, cleanup):
       const row = rows?.[0];
       if (!row?.url.startsWith(base+'/')) return;
       const key = row.url.slice(base.length+1);
+      if (key === 'accept' && row.paused) showState();
       if (key === 'manual' && row.paused && !manualStarted) {
         manualStarted = true;
         fetch(base+'/manual-ready').then(r => {
@@ -270,13 +286,17 @@ def run(kind, binary, tmp, packaged, cleanup):
   }
   chrome.runtime.onMessage.addListener((message, sender) => {
     if (!first || sender.id !== chrome.runtime.id) return;
+    if (message.test === 'restart-ui') report('restart-ui');
     if (message.test === 'fresh') report('new-profile');
     if (message.test === 'persisted') {
       report('persisted');
-      fetch(base+'/go').then(r => { if (r.ok) begin(); });
+      if (recovering) begin();
     }
   });
+  let starting = false, recovering = false;
   function start() {
+    if (starting) return;
+    starting = true;
     report('installed');
     chrome.runtime.sendNativeMessage('com.vietfetch.handoff', {v:1,action:'ping'}, reply => {
       const error = chrome.runtime.lastError;
@@ -284,16 +304,26 @@ def run(kind, binary, tmp, packaged, cleanup):
       report('ping-'+reply.code);
       if (reply.code !== 'ready') return;
       if (!first) return begin();
-      chrome.permissions.contains({permissions:['downloads']}, ok => {
-        if (ok) return report('unexpected-pregrant');
-        chrome.windows.create({url:chrome.runtime.getURL('popup.html'),type:'popup',
-                               width:420,height:640,focused:true});
-      });
+      fetch(base+'/phase').then(r => r.text()).then(phase => {
+        chrome.permissions.contains({permissions:['downloads']}, ok => {
+          if (chrome.runtime.lastError) return report('permission-error');
+          if (phase === 'restart') {
+            report(ok ? 'retained' : 'lost');
+            if (ok) return begin();
+            recovering = true;
+          } else if (ok) return report('unexpected-pregrant');
+          chrome.windows.create({url:chrome.runtime.getURL('popup.html'),type:'popup',
+                                 width:420,height:640,focused:true});
+        });
+      }).catch(() => report('phase-error'));
     });
   }
   if (typeof browser !== 'undefined' && chrome.runtime.getManifest().manifest_version === 2)
     setTimeout(start, 1000);
-  else chrome.runtime.onInstalled.addListener(start);
+  else {
+    chrome.runtime.onInstalled.addListener(start);
+    if (first) chrome.runtime.onStartup.addListener(start);
+  }
 })();
 """ % (json.dumps(base),json.dumps(first)))
     if mac:
@@ -318,6 +348,13 @@ def run(kind, binary, tmp, packaged, cleanup):
                    '--pref=browser.download.useDownloadDir=true','--pref=browser.download.folderList=2',
                    '--pref=browser.download.dir='+str(home/'Downloads'),
                    '--pref=browser.helperApps.neverAsk.saveToDisk=application/octet-stream']
+        if first:
+            profile = tmp/'firefox-profile'
+            profile.mkdir()
+            command.extend(['--firefox-profile',str(profile),'--keep-profile-changes',
+                            '--pref=browser.tabs.warnOnClose=false',
+                            '--pref=browser.warnOnQuitShortcut=false'])
+            print('Firefox: reattach temporary extension via web-ext on the same profile')
     else:
         profile = descriptor.parent.parent
         if mac and kind == 'brave':
@@ -342,6 +379,29 @@ def run(kind, binary, tmp, packaged, cleanup):
         assert '/result/ping-ready' in server.results, sorted(server.results)
         if first:
             first_permission(kind,server)
+            print('PASS first permission: initially off, approved, retained after reload')
+            # Use native Quit, wait for the browser itself (not just web-ext).
+            time.sleep(2)
+            before = subprocess.check_output(['./mac_prompt','quit',binary],text=True).strip()
+            proc.wait(timeout=35)
+            assert not engine.list() and bridge.take() is None
+            server.results.clear()
+            server.restarted = True
+            proc = subprocess.Popen(command,env=env,start_new_session=True)
+            wait_for(lambda: '/result/ping-ready' in server.results,'No host after restart',80)
+            after = subprocess.check_output(['./mac_prompt','pid',binary],text=True).strip()
+            assert before.isdigit() and after.isdigit() and before != after
+            print('Browser exited and restarted on same profile:',before,'->',after)
+            wait_for(lambda: server.results.intersection({'/result/retained','/result/lost'}),
+                     'Missing permission result on restart',20)
+            retained = '/result/retained' in server.results
+            print('Permission after restart:', 'RETAINED' if retained else 'LOST')
+            if not retained:
+                print('Recovery only: request permission again after recording loss')
+                first_permission(kind,server)
+            wait_for(lambda:'/result/restart-ui' in server.results,'Download not paused after restart',45)
+            time.sleep(2)
+            subprocess.run(['screencapture','-x',f'screens/{kind}-restart.png'],check=True)
         received = set()
         target = tmp/'accepted.bin'
         manual = None
@@ -377,6 +437,9 @@ def run(kind, binary, tmp, packaged, cleanup):
         outputs = sorted(x.name for x in (home/'Downloads').iterdir() if x.is_file())
         assert outputs == [fallback.name], outputs
         assert len(engine.list())==1
+        if first and not retained:
+            print('RECOVERY ONLY: all transfer checks passed after renewed consent')
+            raise AssertionError('Optional permission lost after browser quit')
         print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed; manual cancel respected')
     finally:
         print('Browser events:',sorted(server.results))

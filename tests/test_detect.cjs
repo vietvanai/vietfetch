@@ -33,5 +33,9 @@ for (const kind of ['chromium','firefox']) {
   assert.equal(sent[1].action,'offer_many');
   assert.deepEqual([...sent[1].urls],[...urls]);
   assert.equal(nodes.multi.hidden,true);
+  assert.equal(nodes.connection.className,'ready');
+  chrome.runtime.sendNativeMessage = (_, msg, cb) => cb({code:'disabled'});
+  nodes.check.click();
+  assert.equal(nodes.connection.className,'offline');
   console.log(kind,'OK');
 }
