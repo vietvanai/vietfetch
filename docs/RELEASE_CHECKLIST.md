@@ -14,13 +14,14 @@ Revalidate every gate for the exact commit being distributed. Run in a disposabl
 | TLS/CDN and network interruptions | Pending | Pending | Pending | validator, retry, no credential exposure |
 | DPI, zoom, compact layout, keyboard, high contrast | Pending | Pending | Pending | screenshots and manual test log |
 | Tray, notifications, explicit credential vault | Pending | Pending | Pending | target platform integration and permission QA |
+| Dependency licenses and attribution | Pending | Pending | Pending | Inventory bundled components and verify license files |
 | Signed install/update/uninstall | Pending | Pending | Pending | signed binaries, Windows signing, macOS signing/notarization, rollback |
 
 Windows ARM64 is a proposed separate target; do not claim support without native packaging and testing. The smoke report records the actual architecture and OS. macOS 13 and Windows ARM64 need separate devices. Do not publish or advertise these as supported yet.
 
 ## Build on a native machine
 
-1. Extract the source into a dedicated folder. Use a virtual environment, Python 3.12 with Tkinter, and an authorized network connection to install PyInstaller 6.12.0. Run `python -m pip install pyinstaller==6.12.0`. Do not disable Gatekeeper, Windows Defender, or browser policies.
+1. Extract the source into a dedicated folder. Use a virtual environment, Python 3.12 with Tkinter, and an authorized network connection to install PyInstaller 6.12.0. Run `python -m pip install pyinstaller==6.12.0 -r requirements-desktop.txt`. Do not disable Gatekeeper, Windows Defender, or browser policies.
 2. Run required automated suites: engine, batch, schedule, brand, smart, browser, groups, release. Run desktop tests in an interactive session. `python -m unittest discover -s tests -p test_release.py -v` includes crash injection against local fixtures, not user data.
 3. Run `python tools/build_preview.py` then `python tools/smoke_preview.py`. If build or smoke fails, stop; retain logs. The smoke creates a temporary library and passes an invalid frame to the host without browser registration. It does not test full browser handoff.
 4. Verify the generated app and host remain in their original folders. Inspect the actual native icon and application launch. Use `docs/BROWSER_SETUP.md` / `dist/browser-integration/BROWSER_SETUP.md` to register only the intended test browser. Test uninstall by removing the exact registration first.
