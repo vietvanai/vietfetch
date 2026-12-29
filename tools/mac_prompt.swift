@@ -152,17 +152,24 @@ if action == "install-edge" {
         _ = try scan("blocked")
         exit(10)
     }
-    sleep(2)
-    let picker = try scan("choose-folder")
-    guard picker.contains(where: {["open","select","choose","select folder"].contains($0.0)}) else {exit(11)}
+    var pickerReady = false
+    for _ in 0..<8 {
+        sleep(2)
+        let picker = try scan("choose-folder")
+        if picker.contains(where: {["open","select","choose","select folder"].contains($0.0)}) {
+            pickerReady = true
+            break
+        }
+    }
+    guard pickerReady else {exit(11)}
     key(5,[.maskCommand,.maskShift])
-    usleep(700000)
+    sleep(2)
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(folder.path, forType:.string)
     key(9,.maskCommand)
-    sleep(1)
+    sleep(2)
     key(36)
-    sleep(1)
+    sleep(2)
     key(36)
     sleep(2)
     _ = try scan("installed")
