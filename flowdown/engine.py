@@ -890,10 +890,10 @@ class Engine:
             self.db.execute('DELETE FROM downloads WHERE id=?',(id,)); self.db.commit()
             self.urls.pop(id,None); self.progress.pop(id,None); self.retry_deadlines.pop(id,None)
 
-    def _update_progress(self, id, downloaded, total, started, initial, segments=()):
+    def _update_progress(self, id, downloaded, total, started, initial, segments=(), worker_bytes=()):
         with self.lock:
             elapsed = max(time.monotonic()-started, 0.1)
-            self.progress[id] = {'segments': segments, 'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
+            self.progress[id] = {'started': started, 'worker_bytes': worker_bytes, 'segments': segments, 'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
 
     def _run(self, id, url, stop):
         row = self._get(id); work = self._workdir(row)
@@ -975,10 +975,11 @@ class Engine:
             initial = sum(counts.values())
             # Reserve for remaining segments and full merged file.
             require_space(target.parent, 2*info.total-initial)
+            workers = {}
             def report_segments():
                 # Called before workers start, or while holding plock.
                 snapshot = tuple((counts[a], b-a+1) for a,b in ranges)
-                self._update_progress(id, sum(counts.values()), info.total, started, initial, snapshot)
+                self._update_progress(id, sum(counts.values()), info.total, started, initial, snapshot, tuple(workers.values()))
 
             report_segments()
             abort = threading.Event()
@@ -1004,6 +1005,8 @@ class Engine:
                                 if n-committed >= 1024*1024 and n < b-a+1:
                                     checkpoint(f,out,n,digest); committed = n
                                 with plock:
+                                    worker = threading.get_ident()
+                                    workers[worker] = workers.get(worker, 0) + len(buf)
                                     counts[a] = n
                                     report_segments()
                             if read_http(r,1):

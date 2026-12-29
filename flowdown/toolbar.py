@@ -42,7 +42,10 @@ def build_toolbar(app, parent):
     }
     for i, (key, command) in enumerate(commands.items()):
         bar.columnconfigure(i, weight=1, uniform='tools')
-        color = app.c['danger'] if key == 'remove' else app.c['primary']
+        palette = ('#238754','#BC630D','#2471C3','#8653BE','#0C8096','#525DBE','#B2790A',app.c['danger'])
+        if app.theme == 'dark':
+            palette = ('#71DEA2','#FFB865','#75BBFF','#C8A0FF','#62DCEB','#A1ADFF','#FFCE70',app.c['danger'])
+        color = palette[i]
         normal = icon(bar, key, color)
         disabled = icon(bar, key, app.c['muted'])
         app.icons[key] = normal, disabled

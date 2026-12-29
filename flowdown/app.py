@@ -19,6 +19,8 @@ from .power import FinishPlan, request_shutdown
 from . import login
 from .toolbar import build_toolbar
 from .transfer_view import TransferWindow
+from .dashboard import Graph, RowBars, choose_columns, sample_active
+from .integration import browser_rows
 from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
@@ -306,9 +308,11 @@ class App:
         self.power_window = None
         self.sort_column = None
         self.descending = False
+        self.hidden_columns = set()
+        self.rates = {}
         self.full_table = False
         self.show_details = True
-        self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__}'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
+        self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__} RC1'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
         self.poll_after = self.update_after = None
         self.update_queue = SimpleQueue()
         self.update_pending = False
@@ -354,7 +358,7 @@ class App:
         s.configure('Primary.TButton',background=c['primary'],foreground=c['on'],bordercolor=c['primary'],lightcolor=c['primary'],darkcolor=c['primary'],font=('TkDefaultFont',10,'bold'))
         s.map('Primary.TButton',background=[('active',c['primary'])],foreground=[('active',c['on']),('disabled',c['muted'])])
         s.configure('Tool.TButton', padding=(2,6), width=1, font=('TkDefaultFont', 9))
-        s.configure('Nav.TButton',padding=(8,5)); s.configure('Nav.Primary.TButton',padding=(8,5))
+        s.configure('Nav.TButton',padding=(7,3)); s.configure('Nav.Primary.TButton',padding=(7,3))
         s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['text'],rowheight=38,borderwidth=0)
         s.configure('Treeview.Heading',bordercolor=c['line'],lightcolor=c['side'],darkcolor=c['side'],background=c['side'],foreground=c['text'],font=('TkDefaultFont',10,'bold'),padding=8)
         s.map('Treeview',background=[('selected',c['selected'])],foreground=[('selected',c['text'])])
@@ -365,7 +369,7 @@ class App:
         s.configure('Vertical.TScrollbar',background=c['side'],troughcolor=c['panel'],bordercolor=c['line'],arrowcolor=c['muted'],lightcolor=c['side'],darkcolor=c['side']); s.configure('Horizontal.TScrollbar',background=c['side'],troughcolor=c['panel'],bordercolor=c['line'],arrowcolor=c['muted'],lightcolor=c['side'],darkcolor=c['side'])
         s.configure('Horizontal.TProgressbar',background=c['primary'],troughcolor=c['line'],bordercolor=c['line'],lightcolor=c['primary'],darkcolor=c['primary'])
         base=ttk.Frame(self.root); base.pack(fill='both',expand=True)
-        side=ttk.Frame(base,style='Side.TFrame',width=198,padding=(14,20)); side.pack(side='left',fill='y'); side.pack_propagate(False)
+        side=ttk.Frame(base,style='Side.TFrame',width=198,padding=(12,12)); side.pack(side='left',fill='y'); side.pack_propagate(False)
         self.brand_image=tk.PhotoImage(master=self.root,file=str(ASSETS/f'lockup-{self.theme}.png'))
         self.brand_label=ttk.Label(side,text='VietFetch',image=self.brand_image,style='Side.TLabel',compound='none')
         self.brand_label.pack(anchor='w',pady=(0,3))
@@ -382,17 +386,29 @@ class App:
             app_menu.add_command(label=self.t('tray_quit'), command=self.close)
             menu.add_cascade(label=self.t('app_menu'), menu=app_menu)
             self.root.configure(menu=menu)
-        ttk.Label(side,text=self.t('manager'),style='Side.TLabel',font=('TkDefaultFont',8)).pack(anchor='w',pady=(0,18))
+        ttk.Label(side,text=self.t('manager'),style='Side.TLabel',font=('TkDefaultFont',8)).pack(anchor='w',pady=(0,8))
         ttk.Label(side,text=self.t('library'),style='Side.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,10))
         self.nav={}
         for key in ('all','active','queued','scheduled','paused','completed','attention'):
             b=ttk.Button(side,text=self.t(key),command=lambda k=key:self.set_filter(k)); b.pack(fill='x',pady=2); self.nav[key]=b
+        s.configure('Column.TCheckbutton', background=c['bg'], foreground=c['text'])
+        s.map('Column.TCheckbutton', background=[('active',c['selected'])])
+        ttk.Label(side,text=self.t('category').upper(),style='Side.TLabel',
+                  font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(10,4))
+        self.types = {}
+        def filter_type(key):
+            self.category_combo.current(0 if key == self.category_filter else self.category_values.index(key))
+            self.select_category()
+        for key in ('documents','video','audio','applications'):
+            button = ttk.Button(side,command=lambda name=key: filter_type(name))
+            button.pack(fill='x',pady=1)
+            self.types[key] = button
         ttk.Frame(side,style='Side.TFrame').pack(fill='both',expand=True)
         ttk.Button(side,text=self.t('settings'),style='Nav.TButton',command=self.settings_dialog).pack(fill='x',pady=2)
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"v{__version__} · {self.t('preview_version')}", style='Side.TLabel',
+            side, text=f"v{__version__} RC1 · {self.t('preview_version')}", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -408,6 +424,8 @@ class App:
                                        command=self.toggle_shutdown,style='Nav.TButton')
         self.power_button.pack(side='right')
         ttk.Button(summary_row,text=self.t('rules'),command=lambda:open_rules(self),style='Nav.TButton').pack(side='right',padx=6)
+        ttk.Button(summary_row, text='Cột…' if self.lang=='vi' else 'Columns…',
+                   style='Nav.TButton', command=lambda: choose_columns(self)).pack(side='right')
         self.summary=ttk.Label(summary_row,text='',style='Muted.TLabel'); self.summary.pack(side='left')
         build_toolbar(self, main)
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
@@ -450,6 +468,7 @@ class App:
         self.tree.bind('<Double-Button-1>', self.double_click)
         self.tree.tag_configure('stripe', background='#F3F8F8' if self.theme=='light' else '#182628')
         self.tree.bind('<Configure>', self.fit_columns)
+        self.bars = RowBars(self, scroll, hscroll)
         self.column_view = None
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
@@ -458,6 +477,7 @@ class App:
         ttk.Label(detail,text=self.t('details'),style='Panel.TLabel',font=('TkDefaultFont',9,'bold')).pack(anchor='w',pady=(0,18))
         self.detail_name=ttk.Label(detail,text=self.t('none'),style='Panel.TLabel',font=('TkDefaultFont',12,'bold'),wraplength=218); self.detail_name.pack(anchor='w')
         self.bar=ttk.Progressbar(detail,mode='determinate',maximum=100); self.bar.pack(fill='x',pady=(16,10))
+        self.graph = Graph(detail, self, human)
         detail_body=ttk.Frame(detail,style='Panel.TFrame'); detail_body.pack(fill='both',expand=True)
         self.detail=tk.Text(detail_body,wrap='word',height=12,borderwidth=0,highlightthickness=0,bg=c['panel'],fg=c['text'],font=('TkDefaultFont',10),state='disabled'); ds=ttk.Scrollbar(detail_body,orient='vertical',command=self.detail.yview); self.detail.configure(yscrollcommand=ds.set); ds.pack(side='right',fill='y'); self.detail.pack(side='left',fill='both',expand=True)
         band = ttk.Frame(main, style='Panel.TFrame', padding=(12,8))
@@ -511,7 +531,8 @@ class App:
         if not self.column_view:
             return
         self.layout_button.configure(text=self.t('fit_table' if self.full_table else 'full_table'))
-        columns = self.column_order
+        columns = tuple(k for k in self.column_order if k not in self.hidden_columns)
+        self.bars.schedule()
         width_px = self.tree.winfo_width()
         if self.full_table:
             self.tree.column('file', stretch=True, width=210)
@@ -588,6 +609,9 @@ class App:
             return 'break'
 
     def context_menu(self, event):
+        if self.tree.identify_region(event.x, event.y) == 'heading':
+            choose_columns(self)
+            return 'break'
         row = self.tree.identify_row(event.y)
         if not row or row not in self.current:
             return 'break'
@@ -688,6 +712,11 @@ class App:
         if self.group_combo.current()!=self.group_values.index(self.queue_filter): self.group_combo.current(self.group_values.index(self.queue_filter))
         self.group_action_button.configure(text=self.t('all_action' if self.queue_filter is None else 'group_action'), state='normal' if rows else 'disabled')
         cap=self.engine.settings()['global_limit']
+        sample_active(self, rows)
+        type_counts = Counter(category_for(row['name']) for row in rows)
+        for key, button in self.types.items():
+            button.configure(text=f'{self.t(key)}  {type_counts[key]}',
+                             style='Nav.Primary.TButton' if self.category_filter==key else 'Nav.TButton')
         state_counts = Counter(row['state'] for row in rows)
         active = sum(count for state, count in state_counts.items() if self.state_matches('active', state))
         self.summary_text = f"{len(rows)} {self.t('files')}   ·   {self.t('active')} {active}   ·   {self.t('completed')} {state_counts['completed']}"
@@ -738,9 +767,6 @@ class App:
             n = row['downloaded']
             speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
             pct = '100%' if row['state'] == 'completed' else f'{min(100, n * 100 / total):.1f}%' if total else '—'
-            if total or row['state'] == 'completed':
-                filled = 6 if row['state']=='completed' else min(6, n*6//total)
-                pct = '▰'*filled + '▱'*(6-filled) + '  ' + pct
             values = (
                 row['name'], self.status(row['state']), pct, human(total),
                 human(speed) + '/s' if speed else '—',
@@ -772,6 +798,7 @@ class App:
         else:
             self.selected = selected[0] if selected else None
         self.update_detail()
+        self.bars.schedule()
         for download_id, window in tuple(self.monitors.items()):
             window.render(self.current.get(download_id))
 
@@ -799,6 +826,13 @@ class App:
         sel=self.tree.selection(); self.selected=sel[0] if sel else None; self.update_detail()
     def update_detail(self):
         selected = self.tree.selection()
+        rates = self.rates.get(self.selected) if len(selected)==1 else None
+        if rates:
+            if not self.graph.winfo_manager():
+                self.graph.pack(fill='x', after=self.bar, pady=(0,8))
+            self.graph.show(rates)
+        else:
+            self.graph.pack_forget()
         if len(selected) > 1:
             states = {self.current[key]['state'] for key in selected}
             for key, button in self.buttons.items():
@@ -1117,19 +1151,20 @@ class App:
             self._stop_bridge()
     def browser_dialog(self):
         if self.closing:return
-        w=self.dialog(self.t('browser'),600,445); w.minsize(580,430)
+        w=self.dialog(self.t('browser'),720,610); w.minsize(720,610)
         f=ttk.Frame(w,padding=22); f.pack(fill='both',expand=True)
         ttk.Label(f,text=self.t('capture_title'),style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(f,text='Chrome   ·   Edge   ·   Brave   ·   Firefox',style='Muted.TLabel').pack(anchor='w',pady=(4,14))
         bar=ttk.Frame(f,style='Panel.TFrame',padding=12); bar.pack(fill='x')
         status=ttk.Label(bar,style='Panel.TLabel',font=('TkDefaultFont',11,'bold'))
         status.pack(side='left')
         ttk.Label(f,text=self.t('capture_scope'),style='Muted.TLabel').pack(anchor='w',pady=(5,12))
+        refresh_checks = browser_rows(self, f)
         for i,k in enumerate(('capture_setup','capture_switch','capture_choice'),1):
             line=ttk.Frame(f); line.pack(fill='x',pady=5)
             ttk.Label(line,text=str(i),width=3,foreground=self.c['primary'],font=('TkDefaultFont',11,'bold')).pack(side='left',anchor='n')
-            ttk.Label(line,text=self.t(k),wraplength=490,justify='left').pack(side='left')
+            ttk.Label(line,text=self.t(k),wraplength=630,justify='left').pack(side='left')
         def update():
+            refresh_checks()
             status.configure(text=self.t('browser_on' if self.bridge else 'browser_off'),
                              foreground=self.c['primary' if self.bridge else 'muted'])
             action.configure(text=self.t('browser_disable' if self.bridge else 'browser_enable'))
@@ -1144,6 +1179,7 @@ class App:
         ttk.Button(row,text=self.t('close'),command=w.destroy).pack(side='right')
         action=ttk.Button(bar,style='Primary.TButton',command=toggle); action.pack(side='right')
         update()
+        return w
     def settings_dialog(self):
         if self.closing:return
         w=self.dialog(self.t('settings'),610,565); w.minsize(570,540)

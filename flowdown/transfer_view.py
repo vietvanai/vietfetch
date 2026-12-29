@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from .messages import diagnostic
+from .dashboard import Graph
 
 
 def percent(done, total, complete=False):
@@ -29,8 +30,8 @@ class TransferWindow(tk.Toplevel):
         self.transient(app.root)
         self.title('VietFetch · ' + app.t('monitor'))
         self.configure(bg=app.c['bg'])
-        self.minsize(540, 500)
-        self.geometry('620x560')
+        self.minsize(600, 580)
+        self.geometry('650x610')
         body = ttk.Frame(self, padding=20)
         body.pack(fill='both', expand=True)
         self.name = ttk.Label(body, font=('TkDefaultFont', 13, 'bold'), width=1)
@@ -57,10 +58,16 @@ class TransferWindow(tk.Toplevel):
                    command=lambda: app.queue_dialog(self.download_id)).pack(side='left', padx=6)
         self.hint = ttk.Label(body, style='Muted.TLabel', wraplength=485, justify='left')
         self.hint.pack(side='bottom', fill='x', pady=(8, 0))
-        self.caption = ttk.Label(body)
-        self.caption.pack(anchor='w', pady=(0, 6))
-        self.chart = tk.Canvas(body, bg=app.c['panel'], highlightthickness=0, height=160)
-        self.chart.pack(fill='both', expand=True)
+        self.graph = Graph(body, app, human)
+        self.graph.pack(fill='x', pady=(0,10))
+        self.tabs = ttk.Notebook(body)
+        self.tabs.pack(fill='both', expand=True)
+        self.chart = tk.Canvas(self.tabs, bg=app.c['panel'], highlightthickness=0, height=150)
+        self.connections = tk.Canvas(self.tabs, bg=app.c['panel'], highlightthickness=0, height=150)
+        self.tabs.add(self.chart, text=app.t('segments'))
+        self.tabs.add(self.connections, text='Tốc độ từng luồng' if app.lang=='vi' else 'Worker speeds')
+        self.connections.bind('<Configure>', self.draw_workers)
+        self.worker_rates = ()
         self.parts = ()
         self.last_render = None
         self.chart.bind('<Configure>', self.draw)
@@ -82,6 +89,12 @@ class TransferWindow(tk.Toplevel):
         if row is None:
             self.destroy()
             return
+        rates = self.app.rates.get(self.download_id)
+        self.graph.show(rates)
+        workers = rates.workers if rates else ()
+        if workers != self.worker_rates:
+            self.worker_rates = workers
+            self.draw_workers()
         signature = tuple(row.get(k) for k in ('state', 'name', 'mode', 'total', 'downloaded',
                                                 'speed', 'segments', 'error', 'speed_limit'))
         if signature == self.last_render:
@@ -108,9 +121,30 @@ class TransferWindow(tk.Toplevel):
         self.action.configure(text=t(key), state='disabled' if state in ('pausing', 'verifying') else 'normal')
         self.hint.configure(text=diagnostic(row['error'], self.app.lang) if row['error'] else t('monitor_hint'))
         self.parts = parts_for(row)
-        self.caption.configure(text=t('segments') + (f' ({len(self.parts)})' if self.parts else ''))
+        self.tabs.tab(0, text=t('segments') + (f' ({len(self.parts)})' if self.parts else ''))
         self.fallback = self.app.status(state) if state != 'downloading' else t('await_data')
         self.draw()
+
+    def draw_workers(self, event=None):
+        canvas, c = self.connections, self.app.c
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        canvas.delete('all')
+        if not self.worker_rates:
+            canvas.create_text(w/2,h/2,text=self.app.t('await_data'),fill=c['muted'])
+            return
+        peak = max(1, max(self.worker_rates))
+        columns = 2 if len(self.worker_rates)>8 else 1
+        rows = (len(self.worker_rates)+columns-1)//columns
+        for i, speed in enumerate(self.worker_rates):
+            col, line = divmod(i, rows)
+            x, y = col*w/columns+12, (line+.5)*min(36,h/rows)
+            end = (col+1)*w/columns-12
+            canvas.create_text(x,y,text=f'{i+1:02}',anchor='w',fill=c['muted'])
+            left, right = x+28, end-112
+            canvas.create_rectangle(left,y-3,right,y+3,fill=c['line'],outline='')
+            if speed:
+                canvas.create_rectangle(left,y-3,left+(right-left)*speed/peak,y+3,fill=c['primary'],outline='')
+            canvas.create_text(end,y,text=self.human(speed)+'/s',anchor='e',fill=c['text'])
 
     def draw(self, event=None):
         canvas, colors = self.chart, self.app.c

@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from flowdown.app import App
+from flowdown.dashboard import choose_columns
 from flowdown.engine import Engine
 from flowdown.rule_editor import open_rules
 
@@ -39,9 +40,9 @@ def main():
         root = tk.Tk()
         try:
             app = App(root, library, 'vi', 'light')
-            width = min(1480,root.winfo_screenwidth()-40)
+            width = min(1480,root.winfo_screenwidth()-24)
             height = min(850,root.winfo_screenheight()-110)
-            root.geometry(f'{width}x{height}+20+45')
+            root.geometry(f'{width}x{height}+10+36')
             library.save_folder_rules([['docs.example.org','pdf, docx','Công việc'],
                                        ['','zip, tar.gz, 7z','Bản sao lưu'],
                                        ['media.example.org','','Khóa học']])
@@ -63,11 +64,35 @@ def main():
             app.refresh()
             root.update()
             app.refresh()
-            take(root,'Manager')
+            # Deterministic historical samples only in the offline visual fixture.
+            rates = app.rates[key]
+            rates.history.extend((i, n*1024**2) for i,n in enumerate(
+                [0,2,4,3,5,5,4,7,8,6,5,6,7,4,4,5,4,6,7,8,7,6,8,8,7,5,6,8,9,7,8]))
+            rates.workers = tuple(n*1024**2 for n in (2.3,1.4,2.5,1.8))
+            rates.when = float('inf')
+            def panels(suffix):
+                app.tree.selection_set(key)
+                app.on_select()
+                take(root,'Manager'+suffix)
+                win = choose_columns(app)
+                take(win,'Columns'+suffix)
+                win.destroy()
+                app.open_monitor(key)
+                win = app.monitors[key]
+                win.geometry('650x610+125+45')
+                take(win,'Segments'+suffix)
+                win.tabs.select(1)
+                take(win,'Workers'+suffix)
+                win.destroy()
+                win = app.browser_dialog()
+                take(win,'Handoff'+suffix)
+                win.destroy()
+            panels('')
             app.toggle_details()
             take(root,'List')
             app.toggle_details()
             app.toggle_theme()
+            panels('-Dark')
             app.tree.selection_set(*app.tree.get_children()[:2])
             take(root,'Selection')
             if width > 1020:
@@ -76,10 +101,6 @@ def main():
             app.set_filter('active')
             take(root,'Compact')
             app.toggle_theme()
-            app.browser_dialog()
-            win=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
-            take(win,'Handoff')
-            win.destroy()
             if sys.platform == 'darwin':
                 return
             app.tree.selection_set(key)
@@ -90,8 +111,7 @@ def main():
             win=next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
             take(win,'Duplicate')
             win.destroy()
-            app.open_monitor(key)
-            take(app.monitors[key],'Segments')
+
         finally:
             library.close()
             root.destroy()

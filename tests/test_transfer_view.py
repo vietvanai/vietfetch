@@ -37,6 +37,37 @@ class TransferTests(unittest.TestCase):
         TransferWindow.run_action(window)
         app.show_folder.assert_called_once_with('original')
 
+    def test_sampling_and_session_reset(self):
+        from flowdown.dashboard import Rates
+        rates = Rates()
+        row = dict(mode='ranged', worker_bytes=(), started=1)
+        rates.sample(row, 0)
+        row.update(worker_bytes=(100, 50))
+        rates.sample(row, .5)
+        self.assertEqual(rates.workers, (200, 100))
+        rates.sample(row, 1)
+        self.assertEqual(rates.history[-1][1], 0)
+        row.update(started=2, mode='single', downloaded=120)
+        rates.sample(row, 2)
+        self.assertFalse(rates.history)
+        row.update(downloaded=320)
+        rates.sample(row, 3)
+        self.assertEqual(rates.workers, (200,))
+
+    def test_registration_is_read_only(self):
+        import json, sys
+        from flowdown.integration import registration, HOST
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'manifest.json'
+            with patch('flowdown.integration.location', return_value=path):
+                self.assertEqual(registration('Firefox'), 'missing')
+                path.write_text(json.dumps(dict(name=HOST, type='stdio', path=sys.executable,
+                                               allowed_extensions=['handoff@vietfetch.local'])))
+                self.assertEqual(registration('Firefox'), 'registered')
+                self.assertEqual(registration('Chrome'), 'invalid')
+                path.write_text('{')
+                self.assertEqual(registration('Firefox'), 'invalid')
+
     def test_monitor_reuse(self):
         app = Mock()
         app.closing = False
@@ -78,6 +109,7 @@ class TransferTests(unittest.TestCase):
                 self.assertGreaterEqual(len(snapshots), 5)
                 self.assertEqual(snapshots[0]['downloaded'], 0)
                 for row in snapshots:
+                    self.assertEqual(sum(row['worker_bytes']), row['downloaded'])
                     parts = parts_for(row)
                     self.assertEqual(len(parts), 4)
                     self.assertEqual(sum(done for done, size in parts), row['downloaded'])
