@@ -74,6 +74,8 @@ def copy_stage(dist, stage, root, target):
             shutil.copytree(dist/name, stage/name)
     for name in ['RELEASE_CHECKLIST.md', 'native-smoke-report.json', 'build-provenance.json']:
         shutil.copy2(dist/name, stage/name)
+    for name in ('LICENSE', 'NOTICE.md'):
+        shutil.copy2(root/name, stage/name)
     shutil.copy2(root/'packaging/PREVIEW_NOTICE.txt', stage/'PREVIEW_NOTICE.txt')
 
 

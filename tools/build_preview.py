@@ -48,6 +48,8 @@ integration=ROOT/'dist'/'browser-integration'
 if integration.exists(): shutil.rmtree(integration)
 shutil.copytree(ROOT/'browser',integration/'browser',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
 shutil.copytree(ROOT/'flowdown',integration/'flowdown',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+for filename in ('LICENSE', 'NOTICE.md'):
+    shutil.copy2(ROOT/filename, integration/filename)
 (integration/'tools').mkdir(); shutil.copy2(ROOT/'tools/register_browser.py',integration/'tools/register_browser.py')
 shutil.copy2(ROOT/'launch_host.py',integration/'launch_host.py')
 shutil.copy2(ROOT/'docs/BROWSER_SETUP.md',integration/'BROWSER_SETUP.md')

@@ -2,8 +2,8 @@ name: VietFetch native preview builds
 on:
   workflow_dispatch:
   push:
-    branches: [main, feat/remember-appearance]
-    paths-ignore: ["tools/permission_check.py", ".github/workflows/permission-check.yml", "tools/mac_prompt.swift", "tools/browser_check.py", ".github/workflows/mac-capture.yml"]
+    branches: [main, feat/remember-appearance, 'release/**']
+    paths-ignore: ["docs/guide/**", "docs/screenshots/**", "README*.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", ".github/ISSUE_TEMPLATE/**", ".github/PULL_REQUEST_TEMPLATE.md", "site/**", "tools/permission_check.py", ".github/workflows/permission-check.yml", "tools/mac_prompt.swift", "tools/browser_check.py", ".github/workflows/mac-capture.yml"]
 permissions:
   contents: read
 env:

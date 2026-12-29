@@ -33,6 +33,8 @@ Source: "..\..\dist\VietFetchHost\*"; DestDir: "{app}\VietFetchHost"; Flags: ign
 Source: "..\..\dist\browser-integration\*"; DestDir: "{app}\browser-integration"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\dist\RELEASE_CHECKLIST.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\packaging\PREVIEW_NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\VietFetch Preview"; Filename: "{app}\VietFetch\VietFetch.exe"; WorkingDir: "{app}\VietFetch"
 Name: "{autodesktop}\VietFetch Preview"; Filename: "{app}\VietFetch\VietFetch.exe"; Tasks: desktopicon
