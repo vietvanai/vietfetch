@@ -37,6 +37,32 @@ jobs:
         with:
           python-version: '3.12'
           architecture: ${{ env.TARGET_ARCH }}
+      - name: Stabilize IconServices on disposable Intel Tahoe images
+        if: matrix.os == 'macos-26-intel' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          # actions/runner-images#14751. Use only the CI account and a temporary
+          # copy of the Apple agent definition. Never edit a system plist.
+          name=com.apple.iconservices.iconservicesagent
+          domain="gui/$(id -u)"
+          temporary="$RUNNER_TEMP/$name.plist"
+          plutil -convert xml1 -o "$temporary" "/System/Library/LaunchAgents/$name.plist"
+          python - "$temporary" <<'PYTHON'
+          import pathlib, plistlib, sys
+          path = pathlib.Path(sys.argv[1])
+          agent = plistlib.loads(path.read_bytes())
+          assert agent['Label'] == 'com.apple.iconservices.iconservicesagent'
+          agent.setdefault('EnvironmentVariables', {})['MTL_ERROR_MODE'] = 'nslog'
+          path.write_bytes(plistlib.dumps(agent))
+          PYTHON
+          launchctl bootout "$domain/$name" || true
+          launchctl enable "$domain/$name"
+          launchctl bootstrap "$domain" "$temporary"
+          launchctl print "$domain/$name" | grep -E 'state =|successive crashes|MTL_ERROR_MODE' || true
       - name: Verify native system and browser
         run: |
           python tools/check_target.py
