@@ -78,7 +78,8 @@ class RowBars:
     def __init__(self, app, vertical, horizontal):
         self.app, self.tree = app, app.tree
         self.pool = []
-        self.pending = False
+        self.pending = None
+        self.tree.bind('<Destroy>', self.cancel, add='+')
         def move(scroll):
             def changed(first, last):
                 scroll.set(first, last)
@@ -89,9 +90,14 @@ class RowBars:
             self.tree.bind(event, self.schedule, add='+')
 
     def schedule(self, event=None):
-        if not self.pending:
-            self.pending = True
-            self.tree.after_idle(self.draw)
+        if self.pending is None:
+            self.pending = self.tree.after_idle(self.draw)
+
+    def cancel(self, event):
+        # Tk removes widget commands at destruction, but idle events are global.
+        if self.pending is not None:
+            self.tree.after_cancel(self.pending)
+            self.pending = None
 
     def new_bar(self):
         tree = self.tree
@@ -106,7 +112,7 @@ class RowBars:
         self.pool.append(bar)
 
     def draw(self):
-        self.pending = False
+        self.pending = None
         tree = self.tree
         used = 0
         if 'progress' in tree['displaycolumns']:
@@ -126,15 +132,21 @@ class RowBars:
                 bar = self.pool[used]
                 used += 1
                 size = max(1, width-80)
-                bar.place(x=x+8, y=y+(height-7)//2, width=size, height=7)
                 done = row['state']=='completed'
                 fraction = 1 if done else min(1, row['downloaded']/row['total'])
-                bar.delete('all')
-                if fraction:
-                    color = '#32A36C' if done else self.app.c['muted' if row['state']=='paused' else 'primary']
-                    bar.create_rectangle(0, 0, size*fraction, 7, fill=color, outline='')
+                color = '#32A36C' if done else self.app.c['muted' if row['state']=='paused' else 'primary']
+                pixels = round(size*fraction)
+                signature = (x, y, size, height, pixels, color)
+                if getattr(bar, 'rendered', None) != signature:
+                    bar.rendered = signature
+                    bar.place(x=x+8, y=y+(height-7)//2, width=size, height=7)
+                    bar.delete('all')
+                    if pixels:
+                        bar.create_rectangle(0, 0, pixels, 7, fill=color, outline='')
         for bar in self.pool[used:]:
-            bar.place_forget()
+            if getattr(bar, 'rendered', None) is not None:
+                bar.rendered = None
+                bar.place_forget()
 
 
 def choose_columns(app):

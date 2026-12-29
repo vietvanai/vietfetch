@@ -163,7 +163,10 @@ class TransferTests(unittest.TestCase):
                 app.refresh()
                 self.assertIsNone(app.selected)
                 self.assertIn(item, app.monitors)
+                previous = app.bars
+                previous.schedule()
                 app.toggle_theme()
+                self.assertIsNone(previous.pending)
                 app.toggle_language()
                 root.update()
                 self.assertEqual(app.monitors[item].action.cget('text'), 'Resume')
