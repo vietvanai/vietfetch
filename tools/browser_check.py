@@ -388,10 +388,16 @@ def run(kind, binary, tmp, packaged, cleanup):
             'prompt_for_download':False,'default_directory':str(home/'Downloads')}}))
         command = [binary, '--user-data-dir='+str(profile),'--load-extension='+str(extension),
                    '--no-first-run','--no-default-browser-check','about:blank']
+    if first and kind == 'edge':
+        command.remove('--load-extension='+str(extension))
+        command[-1] = 'edge://extensions/'
     engine = Engine(state)
     bridge = BrowserBridge(state)
     proc = subprocess.Popen(command,env=env,start_new_session=True)
     try:
+        if first and kind == 'edge':
+            Path('screens').mkdir(exist_ok=True)
+            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=80)
         wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
@@ -407,7 +413,7 @@ def run(kind, binary, tmp, packaged, cleanup):
             server.results.clear()
             server.restarted = True
             if kind == 'edge':
-                assert command[-1] == 'about:blank'
+                assert command[-1] == 'edge://extensions/'
                 command[-1] = base+'/restart-edge'
             proc = subprocess.Popen(command,env=env,start_new_session=True)
             time.sleep(4)

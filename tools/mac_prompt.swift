@@ -24,6 +24,82 @@ if action == "quit" || action == "pid" {
     exit(0)
 }
 let screen = CGDisplayBounds(CGMainDisplayID())
+if action == "install-edge" {
+    // Disposable profile only. Use the built-in Extensions UI and macOS folder picker.
+    let folder = URL(fileURLWithPath:CommandLine.arguments[2]).standardizedFileURL
+    guard folder.lastPathComponent == "extension",
+          FileManager.default.fileExists(atPath:folder.appendingPathComponent("manifest.json").path)
+    else { exit(9) }
+    func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+        for down in [true,false] {
+            let event = CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:down)
+            event?.flags = flags
+            event?.post(tap:.cghidEventTap)
+            usleep(80000)
+        }
+    }
+    func click(_ x: CGFloat, _ y: CGFloat) {
+        for type in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] {
+            CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:CGPoint(x:x,y:y),mouseButton:.left)?.post(tap:.cghidEventTap)
+            usleep(90000)
+        }
+    }
+    func scan(_ name: String) throws -> [(String,CGRect)] {
+        let shot = Process()
+        let path = "screens/edge-"+name+".png"
+        shot.executableURL = URL(fileURLWithPath:"/usr/sbin/screencapture")
+        shot.arguments = ["-x",path]
+        try shot.run()
+        shot.waitUntilExit()
+        let req = VNRecognizeTextRequest()
+        req.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(url:URL(fileURLWithPath:path), options:[:]).perform([req])
+        return (req.results ?? []).map { obs in
+            let box = obs.boundingBox
+            return (obs.topCandidates(1).first?.string.lowercased() ?? "",
+                    CGRect(x:box.minX*screen.width,y:(1-box.maxY)*screen.height,
+                           width:box.width*screen.width,height:box.height*screen.height))
+        }
+    }
+    var opened = false
+    for i in 0..<10 {
+        sleep(1)
+        guard NSWorkspace.shared.frontmostApplication?.localizedName == "Microsoft Edge" else {continue}
+        let texts = try scan("extensions")
+        if let load = texts.first(where: {$0.0.contains("load unpacked")}) {
+            click(load.1.midX,load.1.midY)
+            opened = true
+            break
+        }
+        guard texts.contains(where: {$0.0.contains("extensions")}) else {continue}
+        if let dev = texts.first(where: {$0.0.contains("developer mode")}) {
+            let box = dev.1
+            let choices = [box.midX,box.minX-26,box.maxX+30,box.minX+163,box.minX+192,box.minX+142]
+            let x = choices[i % choices.count]
+            if x > 20 && x < screen.width-20 {click(x,box.midY)}
+        } else if i == 3 {
+            // Fit the sidebar on small displays.
+            key(27,.maskCommand)
+            key(27,.maskCommand)
+        }
+    }
+    guard opened else {exit(10)}
+    sleep(2)
+    let picker = try scan("choose-folder")
+    guard picker.contains(where: {["open","select","choose","select folder"].contains($0.0)}) else {exit(11)}
+    key(5,[.maskCommand,.maskShift])
+    usleep(700000)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(folder.path, forType:.string)
+    key(9,.maskCommand)
+    sleep(1)
+    key(36)
+    sleep(1)
+    key(36)
+    sleep(2)
+    _ = try scan("installed")
+    exit(0)
+}
 let image = URL(fileURLWithPath: CommandLine.arguments[2])
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
