@@ -33,10 +33,17 @@ def write_message(stream, value):
 def serve(stdin, stdout, data_dir):
     try:
         message = read_message(stdin)
-        result = forward(data_dir, message)
+        browser_input = None
+        if os.name == 'posix' and isinstance(message, dict) and message.get('action') == 'capture':
+            try:
+                browser_input = stdin.fileno()
+            except (AttributeError, OSError):
+                pass  # In-memory protocol tests have no file descriptor.
+        result = forward(data_dir, message, browser_input=browser_input)
     except (EOFError, ValueError, UnicodeError, OSError, TypeError):
         result = response('invalid_request')
-    write_message(stdout, result)
+    if result is not None:
+        write_message(stdout, result)
 
 
 def main():

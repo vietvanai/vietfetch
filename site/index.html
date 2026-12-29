@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="VietFetch · Quản lý tải xuống trên Windows và macOS. Lên lịch, sắp xếp và kiểm tra tệp ngay trên máy.">
+<title>VietFetch · Download Manager</title>
+<link rel="icon" href="../branding/icons/favicon.svg">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#10383c;--teal:#07585c;--muted:#486469;--paper:#f7faf8;--line:#cfdfdc;--mint:#a4efe1}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+main,header,footer{width:min(1200px,90%);margin:auto}
+header,nav,.buttons,footer{display:flex;align-items:center;gap:1.4rem;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{padding:21px 0;border-bottom:1px solid var(--line)}
+header img{width:150px;height:auto;display:block}
+a{color:var(--teal);text-underline-offset:.19em;font-weight:650}
+nav a,footer a{font-size:.91rem;text-decoration:none}
+nav a:hover,footer a:hover{text-decoration:underline}
+button{font:inherit;font-size:.875rem;color:var(--teal);border:1px solid #a9c7bf;border-radius:24px;padding:.38em 1em;cursor:pointer;background:transparent;font-weight:650}
+a:focus-visible,button:focus-visible{outline:3px solid #c96013;outline-offset:5px}
+button:hover{background:#deeee9}
+.hero{display:grid;grid-template-columns:38fr 62fr;align-items:center;gap:clamp(22px,3.2vw,54px);padding:clamp(44px,6.2vw,86px) 0}
+.hero>*{min-width:0}
+.eyebrow{font-size:.79rem;letter-spacing:.09em;text-transform:uppercase;font-weight:720;color:var(--teal);display:flex;align-items:center;gap:.6rem}
+.eyebrow:before{content:"";width:1.5rem;height:3px;background:#0dada2}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(2.45rem,4.05vw,3.7rem);line-height:1.13;letter-spacing:-.045em;margin:19px 0 22px;text-wrap:balance}
+p{color:var(--muted)}
+.intro{max-width:38ch;font-size:1.08rem}
+.buttons{margin:1.65rem 0 .9rem;gap:1.1rem;font-size:.94rem}
+.cta{display:inline-flex;align-items:center;gap:.8rem;border-radius:9px;color:white;background:var(--teal);text-decoration:none;padding:.88rem 1.18rem}
+.cta:hover{background:#10383c}
+small{color:var(--muted);font-size:.82rem;line-height:1.5;display:block}
+figure{margin:0;padding:clamp(10px,1.6vw,24px);background:#c0eee4;border-radius:21px}
+figure img{display:block;width:100%;height:auto;border-radius:7px;box-shadow:0 9px 18px #063c3a22}
+figcaption{display:flex;align-items:center;justify-content:space-between;gap:.6rem;font-size:.83rem;color:var(--teal);margin-top:14px}
+figcaption a{font-size:.83rem}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:4%;border-block:1px solid var(--line);padding:2.4rem 0}
+.steps span{font-variant-numeric:tabular-nums;font-size:.93rem;color:var(--teal);font-weight:700}
+h2{font-size:1.23rem;margin:.3rem 0;line-height:1.4;letter-spacing:-.015em}
+.steps p{font-size:.98rem}
+.note{margin:2.6rem auto;padding:1.9rem 2.1rem;background:var(--ink);color:white;border-radius:15px;display:flex;align-items:center;justify-content:space-between;gap:1.5rem}
+.note p{color:#d6edeb;max-width:67ch}
+.note a{color:var(--mint);flex-shrink:0}
+footer{padding:0 0 2.2rem;font-size:.9rem}
+@media(max-width:960px){.hero{grid-template-columns:1fr;padding:38px 0;gap:32px}.intro{max-width:57ch}.steps{grid-template-columns:1fr;gap:1.4rem}.note{align-items:start;flex-direction:column;padding:1.4rem;margin:1.7rem 0}.buttons{margin-top:1.2rem}.hero h1{max-width:19ch}}
+@media(max-width:610px){header img{width:120px}header,nav,footer{gap:.9rem}.wide{display:none}header{padding:15px 0}nav a,button{font-size:.84rem}h1{font-size:clamp(2.05rem,9vw,2.7rem)}.intro{font-size:1rem}.buttons{gap:.75rem;font-size:.86rem}.cta{padding:.74rem .85rem}.eyebrow{font-size:.72rem}figcaption,figcaption a{font-size:.76rem}figcaption{margin-top:9px}.steps{padding:1.6rem 0}}
+</style>
+</head>
+<body>
+<header>
+<img src="../branding/masters/horizontal-light.png" alt="VietFetch">
+<nav><a class="wide" href="https://github.com/vietvanai/vietfetch/releases" data-en="Releases">Phiên bản</a><a href="https://github.com/vietvanai/vietfetch">GitHub ↗</a><button type="button" id="language" hidden>English</button></nav>
+</header>
+<main>
+<section class="hero">
+<div>
+<div class="eyebrow" data-en="0.9.0 RC2 · Source preview">0.9.0 RC2 · Bản thử nghiệm</div>
+<h1 data-en="Plan your downloads. Keep files in order.">Hẹn giờ tải, lưu đúng thư mục.</h1>
+<p class="intro" data-en="Queue links, set a time window and follow each transfer on your computer. No account needed.">Xếp hàng các liên kết, chọn giờ tải và xem tiến độ từng tệp ngay trên máy. Không cần tài khoản.</p>
+<div class="buttons"><a class="cta" href="https://github.com/vietvanai/vietfetch/archive/refs/heads/main.zip"><span data-en="Source ZIP">Tải mã nguồn ZIP</span> ↓</a><a href="https://github.com/vietvanai/vietfetch/blob/main/README.vi.md" data-en="Quick start" id="guide">Cách chạy</a></div>
+<small data-en="Windows and macOS · Python 3.12 with Tk recommended. This ZIP contains source files only.">Windows và macOS · Nên dùng Python 3.12 có Tk. Tệp ZIP chỉ chứa mã nguồn, chưa kèm bộ cài.</small>
+</div>
+<figure>
+<a id="zoom" href="../docs/screenshots/vi-light.png"><img id="shot" src="../docs/screenshots/vi-light.png" width="1340" height="850" alt="Hàng đợi tải và chi tiết tệp trong VietFetch"></a>
+<figcaption><span data-en="App screenshot with sample data">Ảnh thật với dữ liệu mẫu</span><a href="../docs/screenshots/segments.png" data-en="Segment view ↗">Xem từng phần ↗</a></figcaption>
+</figure>
+</section>
+<section class="steps">
+<article><span>01</span><h2 data-en="Review a batch">Kiểm tra trước khi tải</h2><p data-en="Preview up to 100 links, review duplicates and check suggested file names.">Xem trước tối đa 100 liên kết, kiểm tra mục trùng và tên tệp được gợi ý.</p></article>
+<article><span>02</span><h2 data-en="Choose when to run">Chọn khung giờ</h2><p data-en="Plan one transfer or a weekly schedule. Keep the app open while the schedule runs.">Đặt lịch một lần hoặc lặp lại mỗi tuần. Giữ ứng dụng mở để lịch có thể chạy.</p></article>
+<article><span>03</span><h2 data-en="Check the file">Đối chiếu tệp đã tải</h2><p data-en="Provide the publisher’s SHA-256 to check the completed download against the original.">Nhập mã SHA-256 do nhà phát hành cung cấp để đối chiếu tệp tải về với bản gốc.</p></article>
+</section>
+<section class="note">
+<div><h2 data-en="Help test the preview">Cùng thử nghiệm VietFetch</h2><p data-en="Tell us which step failed, your operating system and what you expected. Use sample links and remove personal details.">Cho biết hệ điều hành, bước gặp lỗi và kết quả mong đợi. Hãy dùng liên kết mẫu và xóa thông tin cá nhân trước khi gửi.</p></div>
+<a href="https://github.com/vietvanai/vietfetch/issues/new/choose" data-en="Share feedback ↗">Gửi phản hồi ↗</a>
+</section>
+</main>
+<footer><span>VietFetch · <a href="https://github.com/vietvanai/vietfetch/blob/main/LICENSE">MIT</a></span><nav><a href="https://github.com/vietvanai/vietfetch/blob/main/CONTRIBUTING.md" data-en="Contribute">Đóng góp</a><a href="https://github.com/vietvanai/vietfetch/blob/main/SECURITY.md" data-en="Security">Bảo mật</a><a href="https://github.com/vietvanai/vietfetch/blob/main/CHANGELOG.md" data-en="Changelog">Thay đổi</a></nav></footer>
+<script>
+const button = document.querySelector('#language');
+const strings = document.querySelectorAll('[data-en]');
+for (const item of strings) item.dataset.vi = item.textContent;
+const image = document.querySelector('#shot');
+const alt = image.alt;
+function render(){
+  const en = location.hash === '#en';
+  const lang = en ? 'en' : 'vi';
+  document.documentElement.lang = lang;
+  for (const item of strings) item.textContent = item.dataset[lang];
+  button.textContent = en ? 'Tiếng Việt' : 'English';
+  button.lang = en ? 'vi' : 'en';
+  image.alt = en ? 'VietFetch download queue and file details' : alt;
+  image.src = '../docs/screenshots/' + (en ? 'en-dark.png' : 'vi-light.png');
+  document.querySelector('#zoom').href = image.src;
+  document.querySelector('#guide').href = 'https://github.com/vietvanai/vietfetch/blob/main/README' + (en ? '' : '.vi') + '.md';
+}
+button.hidden = false;
+button.onclick = () => { location.hash = location.hash === '#en' ? 'vi' : 'en'; };
+window.addEventListener('hashchange',render);
+render();
+</script>
+</body></html>

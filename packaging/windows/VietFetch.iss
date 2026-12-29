@@ -1,5 +1,7 @@
 #define AppName "VietFetch"
-#define AppVersion "0.8.0"
+#ifndef AppVersion
+#error AppVersion is required. Build via tools/package_native.py
+#endif
 [Setup]
 AppId={{D789AE55-2CF4-49CB-8C3B-5A3DA385D788}
 AppName={#AppName} Preview
@@ -14,7 +16,7 @@ MinVersion=10.0
 UninstallDisplayIcon={app}\VietFetch\VietFetch.exe
 SetupIconFile=..\..\flowdown\assets\VietFetch.ico
 OutputDir=..\..\release-out
-OutputBaseFilename=VietFetch-0.8.0-preview-windows-x64-setup
+OutputBaseFilename=VietFetch-{#AppVersion}-preview-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -31,6 +33,8 @@ Source: "..\..\dist\VietFetchHost\*"; DestDir: "{app}\VietFetchHost"; Flags: ign
 Source: "..\..\dist\browser-integration\*"; DestDir: "{app}\browser-integration"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\dist\RELEASE_CHECKLIST.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\packaging\PREVIEW_NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\VietFetch Preview"; Filename: "{app}\VietFetch\VietFetch.exe"; WorkingDir: "{app}\VietFetch"
 Name: "{autodesktop}\VietFetch Preview"; Filename: "{app}\VietFetch\VietFetch.exe"; Tasks: desktopicon

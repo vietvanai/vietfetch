@@ -1,4 +1,4 @@
-"""One-shot, explicit-offset scheduling; no hidden recurring jobs."""
+"""Explicit-offset scheduling for one-time and recurring downloads."""
 from datetime import datetime, timedelta
 import math
 import re
@@ -33,3 +33,13 @@ def validate_window(start, end, now):
     # Make sure the UI can represent the values on all platforms.
     format_time(start)
     format_time(end)
+
+
+def next_window(start, end, repeat_days, now):
+    """Advance in fixed UTC-offset days, skipping missed starts."""
+    if repeat_days not in (1, 7):
+        raise ValueError('Choose daily or weekly recurrence.')
+    period = repeat_days * 86400
+    steps = max(1, math.floor((now - start) / period) + 1)
+    shift = steps * period
+    return start + shift, None if end is None else end + shift

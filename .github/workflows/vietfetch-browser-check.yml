@@ -1,0 +1,60 @@
+name: VietFetch browser capture
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/remember-appearance]
+    paths:
+      - '.github/workflows/vietfetch-browser-check.yml'
+      - 'tools/browser_check.py'
+      - 'tools/register_browser.py'
+      - 'browser/**'
+      - 'flowdown/native_host.py'
+      - 'flowdown/browser_bridge.py'
+      - 'launch_host.py'
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ${{ matrix.browser == 'chrome' && 'ubuntu-22.04' || 'ubuntu-24.04' }}
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge, brave, firefox]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Chrome for Testing
+        if: matrix.browser == 'chrome'
+        run: |
+          url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json | jq -er '.channels.Stable.downloads.chrome[] | select(.platform=="linux64") | .url')
+          curl -fsSL "$url" -o "$RUNNER_TEMP/chrome.zip"
+          unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"
+          echo "VF_BIN=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
+      - name: Install Microsoft Edge
+        if: matrix.browser == 'edge'
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/vf-edge.gpg > /dev/null
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/vf-edge.gpg] https://packages.microsoft.com/repos/edge stable main" | sudo tee /etc/apt/sources.list.d/vf-edge.list
+          sudo apt-get update -qq
+          sudo apt-get install -y microsoft-edge-stable
+          echo "VF_BIN=$(command -v microsoft-edge-stable)" >> "$GITHUB_ENV"
+      - name: Install Brave
+        if: matrix.browser == 'brave'
+        run: |
+          sudo curl -fsSL https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg -o /usr/share/keyrings/brave-browser-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" | sudo tee /etc/apt/sources.list.d/vf-brave.list
+          sudo apt-get update -qq
+          sudo apt-get install -y brave-browser
+          echo "VF_BIN=$(command -v brave-browser)" >> "$GITHUB_ENV"
+      - name: Prepare Firefox
+        if: matrix.browser == 'firefox'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/web-ext" web-ext@8
+          echo "$RUNNER_TEMP/web-ext/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "VF_BIN=$(command -v firefox)" >> "$GITHUB_ENV"
+      - name: Test native download handoff in a disposable profile
+        run: |
+          "$VF_BIN" --version
+          xvfb-run -a python3 -u tools/browser_check.py "${{ matrix.browser }}" "$VF_BIN"

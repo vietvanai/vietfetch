@@ -1,22 +1,33 @@
 """Native package QA, only on a disposable GitHub-hosted runner.
 No user-library access, browser registration, security overrides, or auto-release.
 """
-import json, os, platform, shutil, struct, subprocess, sys, tempfile, zipfile
+import json, os, platform, plistlib, shutil, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 from package_native import ROOT, VERSION, write_checksums
 OUT=ROOT/'release-out'
 
 
 def verify_registration_preview(host):
-    command = [str(host), '--register-browser', 'chrome']
-    output = subprocess.run(command, capture_output=True, check=True, timeout=30).stdout
-    result = json.loads(output)
-    content = result['content']
-    if result['apply'] or result['operation'] != 'register' or Path(content['path']) != host.resolve():
-        raise RuntimeError('Bundled host registration preview failed.')
-    if (content['name'] != 'com.vietfetch.handoff' or content['type'] != 'stdio'
-            or content['allowed_origins'] != ['chrome-extension://ckkboiobggcfgonlichhndcgfjoghban/']):
-        raise RuntimeError('Unexpected browser registration allowlist.')
+    paths = {}
+    for browser in ('chrome', 'edge', 'brave', 'firefox'):
+        command = [str(host), '--register-browser', browser]
+        output = subprocess.run(command, capture_output=True, check=True, timeout=30).stdout
+        result = json.loads(output)
+        content = result['content']
+        path = Path(result['manifest'])
+        shared = sys.platform == 'darwin' and browser == 'brave'
+        if shared and path != paths['chrome']:
+            raise RuntimeError('Brave did not use the macOS Chrome host directory.')
+        if (result['apply'] or result['operation'] != 'register' or (not shared and path in paths.values())
+                or Path(content['path']) != host.resolve()):
+            raise RuntimeError(f'Bundled host registration preview failed for {browser}.')
+        paths[browser] = path
+        allowed = {k: v for k, v in content.items() if k.startswith('allowed_')}
+        expected = ({'allowed_extensions': ['handoff@vietfetch.local']} if browser == 'firefox'
+                    else {'allowed_origins': ['chrome-extension://ckkboiobggcfgonlichhndcgfjoghban/']})
+        if (content['name'] != 'com.vietfetch.handoff' or content['type'] != 'stdio'
+                or allowed != expected):
+            raise RuntimeError(f'Unexpected browser registration allowlist for {browser}.')
 
 
 def smoke(app,host,report):
@@ -96,7 +107,15 @@ def mac(work):
         subprocess.run(['ditto',str(mounted/'VietFetch Preview'),str(local)],check=True,timeout=90)
     finally:
         subprocess.run(['hdiutil','detach',str(mounted)],check=True,timeout=90)
-    return {'copied_from_dmg':smoke(local/'VietFetch.app/Contents/MacOS/VietFetch',local/'VietFetchHost/VietFetchHost',work/'copied.json')}
+    info = plistlib.loads((local/'VietFetch.app/Contents/Info.plist').read_bytes())
+    for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
+        if info.get(key) != VERSION:
+            raise RuntimeError(f'Incorrect {key} in distributed application.')
+    for binary in (local/'VietFetch.app/Contents/MacOS/VietFetch', local/'VietFetchHost/VietFetchHost'):
+        arches = subprocess.check_output(['lipo', '-archs', str(binary)], text=True, timeout=30).split()
+        if platform.machine() not in arches:
+            raise RuntimeError(f'Wrong architecture for {binary.name}: {arches}')
+    return {'bundle_version': VERSION, 'copied_from_dmg':smoke(local/'VietFetch.app/Contents/MacOS/VietFetch',local/'VietFetchHost/VietFetchHost',work/'copied.json')}
 
 
 def main():

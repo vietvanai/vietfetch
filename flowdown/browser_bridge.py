@@ -18,7 +18,7 @@ import time
 import stat
 import tempfile
 import threading
-from multiprocessing.connection import Client, Listener
+from multiprocessing.connection import Client, Listener, wait
 from pathlib import Path
 from .engine import DownloadError, validate_url
 
@@ -30,7 +30,7 @@ MAX_PENDING = 8
 
 
 def response(code):
-    return {'ok': code in ('ready', 'queued'), 'code': code}
+    return {'ok': code in ('ready', 'queued', 'accepted'), 'code': code}
 
 
 def encode(value):
@@ -69,6 +69,19 @@ def request(value):
     action = value.get('action')
     if action == 'ping' and set(value) == {'v', 'action'}:
         return value
+    if action == 'capture' and set(value) == {'v','action','url','name'}:
+        name = value['name']
+        if (type(name) is not str or len(name) > 160 or '/' in name or '\\' in name
+                or any(ord(c)<32 or ord(c)==127 for c in name)):
+            raise ValueError('Invalid filename')
+        value['url'] = request({'v':1, 'action':'offer', 'url':value['url']})['url']
+        return value
+    if action == 'offer_many':
+        if (set(value) != {'v','action','urls'} or type(value['urls']) is not list
+                or not 1 <= len(value['urls']) <= 100 or len(encode(value)) > MAX_FRAME-512):
+            raise ValueError('Invalid request')
+        urls = [request({'v':1,'action':'offer','url':url})['url'] for url in value['urls']]
+        return {'v':1, 'action':'offer_many', 'urls':list(dict.fromkeys(urls))}
     if action != 'offer' or set(value) != {'v', 'action', 'url'} or type(value['url']) is not str:
         raise ValueError('Invalid request')
     url = value['url']
@@ -149,7 +162,7 @@ def read_ipc(conn, family, timeout):
         return exact(size)
 
 
-def forward(data_dir, message):
+def forward(data_dir, message, *, browser_input=None):
     """Called by one-shot browser host. All errors map to secret-free codes."""
     try:
         message = request(message)
@@ -159,18 +172,55 @@ def forward(data_dir, message):
         d = _descriptor(data_dir)
         with Client(d['address'], family=d['family']) as conn:
             conn.send_bytes(encode({'token': d['token'], 'request': message}))
-            result = decode(read_ipc(conn,d['family'],2))
-            if type(result) is not dict or result.get('code') not in ('ready', 'queued', 'busy', 'disabled', 'invalid_request', 'unauthorized'):
+            timeout = 100 if message['action'] == 'capture' else 2
+            if browser_input is not None and message['action'] == 'capture':
+                # One request per port. EOF or extra input invalidates the offer.
+                # Closing this IPC connection also dismisses the desktop prompt.
+                ready = wait([conn, browser_input], timeout)
+                if browser_input in ready:
+                    return None  # The port has gone away. There is no reply channel.
+                if conn not in ready:
+                    return response('declined')
+                timeout = 2
+            result = decode(read_ipc(conn, d['family'], timeout))
+            if type(result) is not dict or result.get('code') not in ('accepted', 'declined', 'ready', 'queued', 'busy', 'disabled', 'invalid_request', 'unauthorized'):
                 return response('unavailable')
             return response(result['code'])
     except (OSError, EOFError, ValueError, TypeError, KeyError, UnicodeError):
         return response('unavailable')
 
 
+class Capture:
+    """One pending browser download. Only a successful add commits the handoff."""
+    def __init__(self, url, name, stop):
+        self.url, self.name, self.stop = url, name, stop
+        self.deadline = time.monotonic() + 90
+        self.lock = threading.RLock()
+        self.done = threading.Event()
+        self.accepted = False
+
+    def pending(self):
+        return not self.done.is_set() and not self.stop.is_set() and time.monotonic() < self.deadline
+
+    def decline(self):
+        with self.lock:
+            self.done.set()
+
+    def commit(self, add):
+        with self.lock:
+            if not self.pending():
+                return None
+            key = add()
+            self.accepted = True
+            self.done.set()
+            return key
+
+
 class BrowserBridge:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
         self.inbox = queue.Queue(MAX_PENDING)
+        self.slots = threading.BoundedSemaphore(MAX_PENDING)
         self.stop = threading.Event()
         self.token = secrets.token_hex(32)
         self.temp = None
@@ -201,20 +251,42 @@ class BrowserBridge:
                 conn = self.listener.accept()
             except (OSError, EOFError):
                 break
-            with conn:
+            delegated = False
+            try:
                 if self.stop.is_set():
                     break
-                try:
-                    value = decode(read_ipc(conn,self.family,1))
-                    result = self._handle(value)
+                value = decode(read_ipc(conn,self.family,1))
+                result = self._handle(value)
+                if isinstance(result, Capture):
+                    thread = threading.Thread(target=self._wait_capture, args=(conn,result), daemon=True)
+                    thread.start()
+                    delegated = True
+                else:
                     conn.send_bytes(encode(result))
-                except (TimeoutError, EOFError):
-                    continue
-                except (OSError, ValueError, TypeError, UnicodeError):
-                    try:
-                        conn.send_bytes(encode(response('invalid_request')))
-                    except (OSError, EOFError):
-                        pass
+            except (TimeoutError, EOFError):
+                continue
+            except (OSError, ValueError, TypeError, UnicodeError):
+                try:
+                    conn.send_bytes(encode(response('invalid_request')))
+                except (OSError, EOFError):
+                    pass
+            finally:
+                if not delegated:
+                    conn.close()
+
+    def _wait_capture(self, conn, item):
+        try:
+            while item.pending() and not item.done.wait(.15):
+                if conn.poll(0):  # The one-message host disconnected.
+                    break
+            item.decline()
+            conn.send_bytes(encode(response('accepted' if item.accepted else 'declined')))
+        except (EOFError, OSError, ValueError):
+            pass
+        finally:
+            item.decline()
+            conn.close()
+            self.slots.release()
 
     def _handle(self, value):
         if self.stop.is_set():
@@ -229,8 +301,18 @@ class BrowserBridge:
             return response('invalid_request')
         if msg['action'] == 'ping':
             return response('ready')
+        if msg['action'] == 'capture':
+            if not self.slots.acquire(blocking=False):
+                return response('busy')
+            item = Capture(msg['url'], msg['name'], self.stop)
+            try:
+                self.inbox.put_nowait(item)
+                return item
+            except queue.Full:
+                self.slots.release()
+                return response('busy')
         try:
-            self.inbox.put_nowait(msg['url'])
+            self.inbox.put_nowait(msg['urls'] if msg['action']=='offer_many' else msg['url'])
         except queue.Full:
             return response('busy')
         return response('queued')
@@ -239,7 +321,10 @@ class BrowserBridge:
         if self.stop.is_set():
             return None
         try:
-            return self.inbox.get_nowait()
+            while True:
+                item = self.inbox.get_nowait()
+                if not isinstance(item, Capture) or item.pending():
+                    return item
         except queue.Empty:
             return None
 

@@ -93,9 +93,46 @@ class BridgeTests(unittest.TestCase):
 class RegistrationTests(unittest.TestCase):
     def test_exact_browser_permissions(self):
         for kind in ('chromium','firefox'):
-            m=json.loads((ROOT/'browser'/kind/'manifest.json').read_text())
-            self.assertEqual(set(m['permissions']),{'contextMenus','nativeMessaging'});self.assertNotIn('host_permissions',m);self.assertNotIn('content_scripts',m);self.assertNotIn('externally_connectable',m)
+            m=json.loads((ROOT/'browser'/kind/'manifest.json').read_text(encoding='utf-8'))
+            expected = {'contextMenus', 'nativeMessaging', 'activeTab', 'storage'}
+            if kind == 'chromium': expected.add('scripting')
+            self.assertEqual(set(m['permissions']), expected);self.assertNotIn('host_permissions',m);self.assertNotIn('content_scripts',m);self.assertNotIn('externally_connectable',m)
+            self.assertEqual(m.get('optional_permissions'), ['downloads'])
             self.assertTrue((ROOT/'browser'/kind/'popup.js').is_file())
+    def test_manifest_encoding_is_independent_of_system_locale(self):
+        from unittest.mock import patch
+        read_text = Path.read_text
+        def legacy_read(path, encoding=None, **kwargs):
+            return read_text(path, encoding=encoding or 'cp1252', **kwargs)
+        with patch.object(Path, 'read_text', legacy_read):
+            self.assertEqual(extension_id('firefox'), 'handoff@vietfetch.local')
+            self.assertEqual(extension_id('chrome'), 'ckkboiobggcfgonlichhndcgfjoghban')
+
+    @unittest.skipIf(os.name == "nt", "POSIX home directory semantics")
+    def test_shared_mac_registration(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder, patch.object(sys, 'platform', 'darwin'), \
+             patch.dict(os.environ, {'HOME':folder}), redirect_stdout(io.StringIO()):
+            path, _ = location('brave')
+            self.assertEqual(path, location('chrome')[0])
+            self.assertIn('Google/Chrome/NativeMessagingHosts', str(path))
+            def apply(browser, *flags):
+                self.assertEqual(register_browser([browser,'--apply',*flags], installed_host=Path(sys.executable)), 0)
+            for first, second in [('brave','chrome'), ('chrome','brave')]:
+                apply(first)
+                original = path.read_bytes()
+                apply(second)
+                apply(first,'--remove')
+                self.assertEqual(path.read_bytes(),original)
+                apply(second,'--remove')
+                self.assertFalse(path.exists())
+            path.write_bytes(original)
+            apply('brave')
+            apply('brave','--remove')
+            self.assertTrue(path.exists())
+            apply('chrome','--remove')
+            self.assertFalse(path.exists())
+
     def test_allowlist_and_paths(self):
         for browser in BROWSERS:
             m=manifest(browser,Path('/preview/host'));self.assertEqual(m['name'],HOST);self.assertEqual(m['type'],'stdio')

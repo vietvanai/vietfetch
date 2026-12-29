@@ -1,9 +1,10 @@
-"""Package an already-smoked native preview; never publish or sign it."""
+"""Package an already-smoked native preview; never publish it."""
 from __future__ import annotations
 import argparse, hashlib, json, os, platform, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.8.0'
+sys.path.insert(0, str(ROOT))
+from flowdown import __version__ as VERSION
 
 
 def digest(path):
@@ -73,6 +74,8 @@ def copy_stage(dist, stage, root, target):
             shutil.copytree(dist/name, stage/name)
     for name in ['RELEASE_CHECKLIST.md', 'native-smoke-report.json', 'build-provenance.json']:
         shutil.copy2(dist/name, stage/name)
+    for name in ('LICENSE', 'NOTICE.md'):
+        shutil.copy2(root/name, stage/name)
     shutil.copy2(root/'packaging/PREVIEW_NOTICE.txt', stage/'PREVIEW_NOTICE.txt')
 
 
@@ -90,6 +93,15 @@ def main():
         raise SystemExit('Unsupported macOS architecture.')
     dist, out = ROOT/'dist', ROOT/'release-out'
     require_smoke(dist, target, arch)
+    if target=='darwin':
+        from tools.mac_signing import identity, verify, sign_disk_image
+        signer = identity()
+        metadata = json.loads((dist/'build-provenance.json').read_text(encoding='utf-8'))
+        if bool(signer)!=bool(metadata.get('developer_id_signed')):
+            raise RuntimeError('Use the same signing configuration for build and packaging.')
+        if signer:
+            verify(dist/'VietFetch.app',signer)
+            verify(dist/'VietFetchHost/VietFetchHost',signer)
     # Never overwrite a previous release or recursively delete user's output.
     out.mkdir(exist_ok=False)
     with tempfile.TemporaryDirectory(prefix='vietfetch-package-') as work:
@@ -99,13 +111,15 @@ def main():
             with zipfile.ZipFile(out/f'VietFetch-{VERSION}-preview-windows-x64-portable.zip', 'x', zipfile.ZIP_DEFLATED) as z:
                 for p in sorted(stage.rglob('*')):
                     if p.is_file(): z.write(p, p.relative_to(stage.parent))
-            subprocess.run([compiler(), '/Qp', str(ROOT/'packaging/windows/VietFetch.iss')], check=True)
+            subprocess.run([compiler(), '/Qp', f'/DAppVersion={VERSION}', str(ROOT/'packaging/windows/VietFetch.iss')], check=True)
             if not (out/f'VietFetch-{VERSION}-preview-windows-x64-setup.exe').is_file():
                 raise RuntimeError('Installer compiler did not produce the expected EXE.')
             build_msi(stage, out)
         elif target == 'darwin':
             dmg = out/f'VietFetch-{VERSION}-preview-macos-{arch}.dmg'
             subprocess.run(['hdiutil','create','-volname','VietFetch Preview','-srcfolder',str(stage.parent),'-format','UDZO',str(dmg)], check=True)
+            if signer:
+                sign_disk_image(dmg,signer)
             subprocess.run(['hdiutil','verify',str(dmg)], check=True)
         else:
             raise SystemExit('Package on target OS only.')

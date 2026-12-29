@@ -85,12 +85,12 @@ def registration(tmp, args, cleanup):
 
 def verify(page, app, engine, server, target):
     def check_status(expected):
-        page.get_by_role('button', name='Check connection').click()
+        page.get_by_role('button', name='Kiểm tra kết nối').click()
         expect(page.locator('#status')).to_contain_text(expected)
 
     def offer(value, expected):
         page.locator('#url').fill(value)
-        page.get_by_role('button', name='Review in VietFetch').click()
+        page.get_by_role('button', name='Kiểm tra trong VietFetch').click()
         expect(page.locator('#status')).to_contain_text(expected)
 
     def review():
@@ -98,24 +98,25 @@ def verify(page, app, engine, server, target):
         return dialog(app.root, 'Review browser link')
 
     expect(page.locator('h1')).to_have_text('VietFetch')
-    check_status('Open VietFetch')
+    check_status('Mở VietFetch')
     handoff(app, True)
-    check_status('Connected. You can send a link.')
+    check_status('Đã kết nối. Bạn có thể gửi liên kết.')
     print('Browser native messaging connects only after desktop opt-in.', flush=True)
 
     url = f'http://127.0.0.1:{server.server_port}/file'
-    offer('file:///fixture.txt', 'direct HTTP(S)')
+    offer('file:///fixture.txt', 'HTTP hoặc HTTPS')
     assert not engine.list() and not server.requested
-    offer(url, 'Link received.')
+    offer(url, 'Đã nhận liên kết.')
     button(review(), 'Cancel').invoke()
     app.root.update()
     assert not engine.list() and not server.requested
     print('Unsupported links and cancelled requests never start a download.', flush=True)
 
-    offer(url, 'Link received.')
+    offer(url, 'Đã nhận liên kết.')
     window = review()
     entries = [widget for widget in descendants(window) if isinstance(widget, ttk.Entry)]
-    assert entries[0].get() == url and entries[1].get() == ''
+    assert entries[0].get() == url and Path(entries[1].get()).name == 'file'
+    entries[1].delete(0, 'end')
     assert not engine.list() and not server.requested
     entries[1].insert(0, str(target))
     entries[2].insert(0, SHA)
@@ -127,7 +128,7 @@ def verify(page, app, engine, server, target):
     print(f'Confirmed transfer matched the fixture SHA-256 {SHA}.', flush=True)
 
     handoff(app, False)
-    check_status('Open VietFetch')
+    check_status('Mở VietFetch')
     print('Disabling handoff invalidates the browser connection.', flush=True)
 
 
@@ -161,9 +162,14 @@ def main():
 
             extension = str(ROOT/'browser/chromium')
             with sync_playwright() as playwright:
+                # Use the full Chrome binary with extension support on virtual Intel Tahoe.
+                headless = os.environ.get('VF_CHROME_HEADLESS')=='1'
+                print('Launching Chrome for Testing, headless:',headless,flush=True)
                 context = playwright.chromium.launch_persistent_context(
-                    str(profile), executable_path=args.browser_executable, headless=False,
-                    env=env, chromium_sandbox=True, timeout=30_000, args=[
+                    str(profile), executable_path=args.browser_executable, headless=headless,
+                    channel="chromium" if headless else None,
+                    env=env, chromium_sandbox=True, timeout=120_000, args=[
+                        *(['--disable-gpu'] if sys.platform=='darwin' else []),
                         '--disable-extensions-except='+extension, '--load-extension='+extension,
                         '--disable-background-networking', '--disable-sync',
                         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
@@ -171,7 +177,7 @@ def main():
                 )
                 try:
                     page = context.new_page()
-                    page.set_default_timeout(12_000)
+                    page.set_default_timeout(30_000)
                     page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
                     verify(page, app, engine, server, folder/'verified.bin')
                 finally:

@@ -26,8 +26,8 @@ LINUX = {'chrome': 'google-chrome', 'edge': 'microsoft-edge', 'brave': 'BraveSof
 
 def extension_id(browser):
     if browser == 'firefox':
-        return json.loads((ROOT/'browser/firefox/manifest.json').read_text())['browser_specific_settings']['gecko']['id']
-    key = json.loads((ROOT/'browser/chromium/manifest.json').read_text())['key']
+        return json.loads((ROOT/'browser/firefox/manifest.json').read_text(encoding='utf-8'))['browser_specific_settings']['gecko']['id']
+    key = json.loads((ROOT/'browser/chromium/manifest.json').read_text(encoding='utf-8'))['key']
     return ''.join(chr(97 + int(n, 16)) for n in hashlib.sha256(base64.b64decode(key, validate=True)).hexdigest()[:32])
 
 
@@ -51,6 +51,8 @@ def location(browser, platform=None, home=None, config=None, data=None):
     if platform == 'win32':
         return Path(data or app_data())/'native-messaging'/browser/(HOST+'.json'), 'Software\\'+WINDOWS[browser]+'\\NativeMessagingHosts\\' + HOST
     if platform == 'darwin':
+        # Brave on macOS reads the per-user Chrome host registry.
+        if browser == 'brave': browser = 'chrome'
         return home/'Library'/'Application Support'/MAC[browser]/'NativeMessagingHosts'/(HOST+'.json'), None
     if browser == 'firefox':
         return home/'.mozilla'/'native-messaging-hosts'/(HOST+'.json'), None
@@ -100,6 +102,30 @@ def _registry(key, path, remove=False, check=False):
                 winreg.SetValueEx(k,'',0,winreg.REG_SZ,str(path))
 
 
+def shared_owners(path, browser, exists, remove):
+    # Keep ownership metadata outside NativeMessagingHosts. A pre-upgrade
+    # manifest without metadata belongs to Chrome, never silently adopt it.
+    record = app_data()/'native-messaging'/'mac-chrome-owners.json'
+    if record.is_symlink():
+        raise ValueError('Refusing symlinked host ownership record.')
+    owners = {'chrome'} if exists else set()
+    if exists and record.exists():
+        saved = json.loads(record.read_text(encoding='utf-8'))
+        if not isinstance(saved, list) or not all(x in ('chrome','brave') for x in saved):
+            raise ValueError('Invalid Chrome/Brave registration record.')
+        owners = set(saved)
+    if remove:
+        owners.discard(browser)
+    else:
+        owners.add(browser)
+    if owners:
+        _atomic(record, json.dumps(sorted(owners)).encode())
+    else:
+        if exists: path.unlink()
+        record.unlink(missing_ok=True)
+    return owners
+
+
 def main(argv=None, *, installed_host=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('browser',choices=BROWSERS)
@@ -119,13 +145,17 @@ def main(argv=None, *, installed_host=None):
             raise ValueError('Choose an existing executable host.')
         path,registry=location(args.browser)
         expected=manifest(args.browser,host,args.extension_id)
-        print(json.dumps({'operation':'remove' if args.remove else 'register','manifest':str(path),'registry':registry,'content':expected,'apply':args.apply},indent=2))
+        shared = sys.platform == 'darwin' and args.browser in ('brave','chrome')
+        print(json.dumps({'shared_with': ('chrome' if args.browser=='brave' else 'brave') if shared else None, 'operation':'remove' if args.remove else 'register','manifest':str(path),'registry':registry,'content':expected,'apply':args.apply},indent=2))
         if not args.apply:return 0
         exists=verify_existing(path,expected)
         if registry:_registry(registry,path,check=True)
         if args.remove:
             if registry:_registry(registry,path,remove=True)
-            if exists:path.unlink()
+            if shared:
+                remaining = shared_owners(path, args.browser, exists, True)
+                if remaining: print('Kept shared registration for ' + ', '.join(sorted(remaining)))
+            elif exists:path.unlink()
         else:
             if explicit_host is None:
                 # Keep shared launcher for other registered browsers on uninstall.
@@ -133,9 +163,10 @@ def main(argv=None, *, installed_host=None):
                 if host.is_symlink() or (host.exists() and host.read_text()!=script):
                     raise ValueError('A different source host exists; review it manually.')
                 _atomic(host,script.encode(),0o700)
+            if shared: shared_owners(path, args.browser, exists, False)
             if not exists:_atomic(path,(json.dumps(expected,indent=2)+'\n').encode())
             if registry:_registry(registry,path)
-        print('Registration updated. No browser settings beyond the selected user host were changed.')
+        print('Updated shared Chrome/Brave registration.' if shared else 'Registration updated.')
     except (OSError,ValueError) as error:
         print(str(error),file=sys.stderr);return 1
     return 0

@@ -1,4 +1,5 @@
 """Display-required integration tests. Run with xvfb on Linux or a real desktop."""
+import gc
 import os
 import sys
 import tempfile
@@ -25,7 +26,15 @@ class TestDesktop(unittest.TestCase):
         self.root=tk.Tk(); self.engine=Engine(self.folder/'library'); self.app=App(self.root,self.engine,'en'); self.root.update()
         self.server=Server(); self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start(); self.base=f'http://127.0.0.1:{self.server.server_port}'
     def tearDown(self):
-        self.root.destroy(); self.engine.close(); self.server.shutdown(); self.server.server_close(); self.thread.join(); self.temp.cleanup()
+        self.engine.close()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.root.destroy()
+        self.temp.cleanup()
+        # Release cycles while the Tk thread still owns the interpreter.
+        self.app = self.root = None
+        gc.collect()
     def wait(self,predicate,timeout=6):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -35,7 +44,7 @@ class TestDesktop(unittest.TestCase):
         self.fail('GUI condition timed out')
     def test_add_dialog_download_and_filters(self):
         self.app.add_dialog(); self.root.update(); w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
-        entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        entries=[x for x in descendants(w) if type(x) is ttk.Entry]
         self.assertEqual(len(entries),5)
         for i,val in enumerate([self.base+'/file',str(self.folder/'actual.bin'),SHA,'4','0']):
             entries[i].delete(0,'end'); entries[i].insert(0,val)
@@ -49,7 +58,7 @@ class TestDesktop(unittest.TestCase):
         self.app.search.set('missing'); self.app.refresh(); self.assertEqual(len(self.app.tree.get_children()),0)
     def test_theme_locale_and_window(self):
         self.app.toggle_theme(); self.root.update(); self.assertEqual(self.app.theme,'dark')
-        self.app.toggle_language(); self.root.update(); self.assertEqual(self.app.tree.heading('file')['text'],'Tên file')
+        self.app.toggle_language(); self.root.update(); self.assertEqual(self.app.tree.heading('file')['text'],'Tên tệp')
         self.root.geometry('1000x650'); self.root.update()
         for b in self.app.buttons.values():
             self.assertLessEqual(b.winfo_rootx()+b.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
@@ -64,14 +73,14 @@ class TestDesktop(unittest.TestCase):
         buttons['Preview'].invoke(); self.root.update(); self.assertEqual(str(buttons['Confirm downloads'].cget('state')),'normal')
         self.assertLessEqual(buttons['Confirm downloads'].winfo_rooty()+buttons['Confirm downloads'].winfo_height(),w.winfo_rooty()+w.winfo_height())
         buttons['Confirm downloads'].invoke(); self.wait(lambda:len(self.engine.list())==2 and all(r['state']=='completed' for r in self.engine.list()))
-        self.assertEqual((self.folder/'file').read_bytes(),DATA); self.assertEqual((self.folder/'single').read_bytes(),DATA)
+        self.assertEqual((self.folder/'Khác'/'file').read_bytes(),DATA); self.assertEqual((self.folder/'Khác'/'single').read_bytes(),DATA)
     def test_schedule_dialog_and_cancel(self):
         from flowdown.schedule import format_time
         id=self.engine.add(self.base+'/file',self.folder/'scheduled.bin',start=False)
         self.app.selected=id;self.app.refresh();self.root.update()
         self.app.buttons['schedule'].invoke();self.root.update()
         w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
-        entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        entries=[x for x in descendants(w) if type(x) is ttk.Entry]
         self.assertEqual(len(entries),2)
         entries[0].delete(0,'end');entries[0].insert(0,format_time(time.time()+60))
         b=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save schedule')
@@ -83,7 +92,7 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(self.engine.list()[0]['state'],'paused');self.assertEqual(self.server.requested,[])
 
     def test_vietfetch_logo_and_theme(self):
-        self.assertEqual(self.root.title(),'VietFetch 0.8')
+        self.assertEqual(self.root.title(),'VietFetch 0.9.0')
         self.assertEqual(self.app.brand_label.cget('text'),'VietFetch')
         self.assertEqual(self.app.brand_image.width(),168)
         self.assertEqual(self.app.window_icon.width(),64)
@@ -97,7 +106,7 @@ class TestDesktop(unittest.TestCase):
 
     def test_download_settings_dialog(self):
         self.app.settings_dialog();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
-        entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
+        entries=[x for x in descendants(w) if type(x) is ttk.Entry]
         self.assertEqual(len(entries),2)
         for e,value in zip(entries,('2048','3')):e.delete(0,'end');e.insert(0,value)
         button=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save')
@@ -107,13 +116,47 @@ class TestDesktop(unittest.TestCase):
     def test_queue_dialog_and_group_filter(self):
         a=self.engine.add(self.base+'/file',self.folder/'a.bin',start=False);b=self.engine.add(self.base+'/file',self.folder/'b.bin',start=False)
         self.app.selected=a;self.app.refresh();self.root.update();self.app.buttons['queue_edit'].invoke();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
-        entry=next(x for x in descendants(w) if isinstance(x,ttk.Entry) and not isinstance(x,ttk.Combobox));entry.insert(0,'Work')
-        combo=next(x for x in descendants(w) if isinstance(x,ttk.Combobox));combo.current(2)
+        group, priority, limit = [x for x in descendants(w) if isinstance(x,ttk.Combobox)]
+        group.set('Work')
+        priority.current(2)
+        limit.set('512')
         next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save').invoke();self.root.update()
         r=next(r for r in self.engine.list() if r['id']==a);self.assertEqual((r['queue_name'],r['priority']),('Work',1))
+        self.assertEqual(r['speed_limit'],512*1024)
         self.app.group_combo.current(2);self.app.select_group();self.root.update();self.assertEqual(self.app.tree.get_children(),(a,))
         self.app.toggle_language();self.root.update();self.assertEqual(self.app.tree.get_children(),(a,));self.assertIn('Work',self.app.group_combo.get())
         self.app.group_combo.current(1);self.app.select_group();self.root.update();self.assertEqual(self.app.tree.get_children(),(b,))
+
+    def test_auto_capture_decisions(self):
+        from flowdown.browser_bridge import Capture
+        for accept in (False, True):
+            capture = Capture(self.base+'/file', 'archive.zip', threading.Event())
+            self.app.add_dialog(initial_url=capture.url, capture=capture)
+            self.root.update()
+            w = next(x for x in self.root.winfo_children()
+                     if isinstance(x, tk.Toplevel) and x.title() == 'Review browser link')
+            url, dest, checksum, *_ = [x for x in descendants(w) if type(x) is ttk.Entry]
+            self.assertTrue(url.instate(['readonly']))
+            self.assertEqual(Path(dest.get()).name, 'archive.zip')
+            target = self.folder/'archive.zip'
+            dest.delete(0, 'end')
+            dest.insert(0, str(target))
+            checksum.insert(0, SHA)
+            timer = next(x for x in descendants(w) if isinstance(x,ttk.Progressbar))
+            self.assertTrue(0 < float(timer['value']) <= 90)
+            self.assertTrue(capture.pending())
+            self.assertEqual(self.server.requested, [])
+            action = 'Add and download' if accept else 'Use browser'
+            next(x for x in descendants(w) if isinstance(x, ttk.Button) and x.cget('text') == action).invoke()
+            self.root.update()
+            self.assertTrue(capture.done.is_set())
+            self.assertEqual(capture.accepted, accept)
+            if not accept:
+                self.assertEqual(self.engine.list(), [])
+                self.assertEqual(self.server.requested, [])
+        self.wait(lambda: self.engine.list()[0]['state'] == 'completed')
+        self.assertEqual(len(self.engine.list()), 1)
+        self.assertEqual(target.read_bytes(), DATA)
 
     def test_browser_handoff_consent_and_real_download(self):
         from flowdown.browser_bridge import forward, SESSION
@@ -131,12 +174,13 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(self.engine.list(),[])
         self.assertEqual(forward(self.engine.data_dir,msg)['code'],'queued')
         self.wait(lambda:any(isinstance(x,tk.Toplevel) and x.title()=='Review browser link' for x in self.root.winfo_children()))
-        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));entries=[x for x in descendants(w) if isinstance(x,ttk.Entry)]
-        self.assertEqual(entries[0].get(),msg['url']);self.assertEqual(entries[1].get(),'')
+        w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));entries=[x for x in descendants(w) if type(x) is ttk.Entry]
+        self.assertEqual(entries[0].get(),msg['url']);self.assertEqual(Path(entries[1].get()).name,'file')
+        entries[1].delete(0,'end')
         entries[1].insert(0,str(self.folder/'browser.bin'));entries[2].insert(0,SHA)
         button=next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Add and download');self.assertLessEqual(button.winfo_rooty()+button.winfo_height(),w.winfo_rooty()+w.winfo_height());button.invoke()
         self.wait(lambda:len(self.engine.list())==1 and self.engine.list()[0]['state']=='completed');self.assertEqual((self.folder/'browser.bin').read_bytes(),DATA)
-        self.app.browser_button.invoke();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel));next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Disable handoff').invoke()
+        self.app.browser_button.invoke();self.root.update();w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel) and x.title()=='Browser');next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Disable handoff').invoke()
         self.assertEqual(forward(self.engine.data_dir,msg)['code'],'unavailable');self.assertFalse((self.engine.data_dir/SESSION).exists())
 
     def test_category_and_group_actions_scope(self):
@@ -163,8 +207,8 @@ class TestDesktop(unittest.TestCase):
 
         from flowdown.updates import select_release
         release = select_release(
-            [{'tag_name': 'v0.9.0-beta.1', 'draft': False, 'prerelease': True}],
-            '0.8.0', preview=True,
+            [{'tag_name': 'v0.9.1-beta.1', 'draft': False, 'prerelease': True}],
+            '0.9.0', preview=True,
         )
         with (
             patch('flowdown.app.check_release', return_value=release),
@@ -223,6 +267,44 @@ class TestDesktop(unittest.TestCase):
             self.assertEqual(self.app.tree.get_children(), order)
             self.assertEqual(self.app.tree.selection(), (first,))
 
+    def test_fit_table_and_selection_totals(self):
+        keys = []
+        for i in range(2):
+            key = self.engine.add(self.base+'/file', self.folder/f'{i}.zip', start=False)
+            self.engine._set(key, total=1024, downloaded=i*512)
+            keys.append(key)
+        self.app.refresh()
+        self.root.update()
+        tree = self.app.tree
+        tree.selection_set(*keys)
+        self.root.update()
+        self.assertAlmostEqual(float(self.app.bar['value']),25)
+        self.app.layout_button.invoke()
+        self.assertEqual(len(tree['displaycolumns']),13)
+        self.app.sort_by('saved_in')
+        self.app.layout_button.invoke()
+        self.root.update()
+        self.assertIsNone(self.app.sort_column)
+        self.assertEqual(set(tree.selection()),set(keys))
+        tree.selection_set(keys[1])
+        self.root.update()
+        self.assertEqual(self.app.summary['text'],self.app.summary_text)
+        self.app.search.set('1.zip')
+        self.app.refresh()
+        self.assertEqual(float(self.app.total_bar['value']),50)
+        self.engine._set(keys[1], total=None)
+        self.app.refresh()
+        self.assertIn('Unknown total size',self.app.totals['text'])
+        self.assertEqual(float(self.app.total_bar['value']),0)
+        self.assertFalse(self.app.hscroll.winfo_manager())
+        for width in (1000,1240,1000):
+            self.root.geometry(f'{width}x650')
+            self.root.update()
+            last = tree['displaycolumns'][-1]
+            x, _, w, _ = tree.bbox(keys[1], last)
+            self.assertLessEqual(x+w, tree.winfo_width())
+            self.assertIn('speed',tree['displaycolumns'])
+
     def test_compact_layout_detail_and_navigation(self):
         self.root.geometry('1000x650');self.root.update()
         for lang in ('en','vi'):
@@ -235,3 +317,46 @@ class TestDesktop(unittest.TestCase):
                     self.assertGreater(x.winfo_height(), 15)
                 self.assertLessEqual(x.winfo_rootx()+x.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
                 self.assertLessEqual(x.winfo_rooty()+x.winfo_height(),self.root.winfo_rooty()+self.root.winfo_height())
+
+    def test_sidebar_especially_after_resize_and_theme_change(self):
+        for height in (820, 650, 760, 650):
+            self.root.geometry(f'1000x{height}')
+            self.root.update()
+            if height == 650:
+                self.app.toggle_theme()
+                self.app.toggle_language()
+                self.root.update()
+            side = self.app.side_version.master
+            for widget in (*self.app.nav.values(), *self.app.types.values(),
+                           self.app.language_button, self.app.side_version):
+                with self.subTest(height=height, control=widget.cget('text')):
+                    self.assertTrue(widget.winfo_ismapped())
+                    self.assertEqual(widget.winfo_height(), widget.winfo_reqheight())
+                    self.assertLessEqual(widget.winfo_y() + widget.winfo_height(), side.winfo_height())
+
+    def test_rules_and_duplicate_consent(self):
+        from flowdown.rule_editor import open_rules
+        w = open_rules(self.app)
+        entries = [x for x in descendants(w) if type(x) is ttk.Entry]
+        entries[1].insert(0,'zip')
+        entries[2].insert(0,'Work')
+        next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save').invoke()
+        url = self.base+'/a.zip'
+        self.engine.add(url, self.folder/'one.zip', start=False)
+        self.app.add_dialog(initial_url=url)
+        self.root.update()
+        w = next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        entries = [x for x in descendants(w) if type(x) is ttk.Entry]
+        self.assertEqual(Path(entries[1].get()).parent.name,'Work')
+        entries[1].delete(0,'end')
+        entries[1].insert(0,str(self.folder/'copy.zip'))
+        button = next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')==self.app.t('queue'))
+        button.invoke()
+        self.assertEqual(len(self.engine.list()),1)
+        for x in descendants(w):
+            if isinstance(x,ttk.Checkbutton):
+                x.invoke()
+        button.invoke()
+        self.assertEqual(len(self.engine.list()),2)
+        self.assertTrue(next(r for r in self.engine.list() if r['name']=='copy.zip')['balance'])
+        self.assertFalse(self.server.requested)

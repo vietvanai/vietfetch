@@ -1,0 +1,16 @@
+name: Feature request / Đề xuất tính năng
+description: Describe a task you want to complete. Chia sẻ nhu cầu sử dụng.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do? / Bạn cần làm gì?
+      description: Use examples without private data. Chỉ dùng dữ liệu mẫu.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would a good outcome look like? / Kết quả mong muốn
+    validations:
+      required: true

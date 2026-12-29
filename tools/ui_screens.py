@@ -1,0 +1,147 @@
+"""Repeatable screenshots of the desktop using isolated synthetic downloads."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import tkinter as tk
+from tkinter import ttk
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from flowdown.app import App, human
+from flowdown.statistics_view import open_statistics
+from flowdown.browser_bridge import Capture
+import threading, math
+from flowdown.dashboard import choose_columns
+from flowdown.engine import Engine
+from flowdown.rule_editor import open_rules
+
+
+def take(window, name):
+    window.lift()
+    window.update()
+    time.sleep(.25)
+    window.update()
+    rect = (window.winfo_rootx(),window.winfo_rooty(),window.winfo_width(),window.winfo_height())
+    area = ','.join(map(str,rect))
+    if sys.platform == 'darwin':
+        subprocess.run(['screencapture','-x','-R'+area,f'screens/VietFetch-Mac-{name}.png'],check=True)
+    else:
+        subprocess.run(['scrot','-a',area,f'screens/VietFetch-{name}.png'],check=True)
+
+
+def main():
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        raise SystemExit('Use a dedicated CI display.')
+    Path('screens').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder, patch.object(Engine,'_dispatch'):
+        os.environ['HOME'] = folder
+        library = Engine(Path(folder)/'library')
+        root = tk.Tk()
+        try:
+            app = App(root, library, 'vi', 'light')
+            width = min(1480,root.winfo_screenwidth()-24)
+            height = min(850,root.winfo_screenheight()-110)
+            root.geometry(f'{width}x{height}+10+36')
+            library.save_folder_rules([['docs.example.org','pdf, docx','Công việc'],
+                                       ['','zip, tar.gz, 7z','Bản sao lưu'],
+                                       ['media.example.org','','Khóa học']])
+            for name,status,mb,pct in [('Ghi âm.wav','completed',90,100),('Ảnh dự án.zip','scheduled',645,0),
+                ('Bộ cài.dmg','paused',800,35),('Giáo trình.pdf','completed',14,100),
+                ('Tư liệu.zip','queued',258,0),('Bài giảng.mp4','downloading',720,42),
+                ('Thiết kế.zip','downloading',512,68)]:
+                target = Path(folder)/'Downloads'/('Học tập' if mb in (512,720) else 'Dự án')/name
+                target.parent.mkdir(parents=True,exist_ok=True)
+                url = 'https://media.example.org/'+str(mb)+'.zip'
+                key = library.add(url,target,start=False,balance=True)
+                total = mb*1024**2
+                library._set(key,state=status,mode='ranged',total=total,downloaded=total*pct//100,
+                    scheduled_at=time.time()+86400 if status=='scheduled' else None,queue_name='Học tập')
+                if status=='downloading':
+                    fractions = [100,100,70,40,90,72,72,0] if mb==512 else [100,100,66,70,0,0,0,0]
+                    library.progress[key] = dict(speed=mb*16384, segments=tuple((total*n//800,total//8) for n in fractions))
+            app.selected = key
+            app.refresh()
+            root.update()
+            app.refresh()
+            # Deterministic historical samples only in the offline visual fixture.
+            rates = app.rates[key]
+            rates.history.extend((i, n*1024**2) for i,n in enumerate(
+                [0,2,4,3,5,5,4,7,8,6,5,6,7,4,4,5,4,6,7,8,7,6,8,8,7,5,6,8,9,7,8]))
+            rates.workers = tuple(n*1024**2 for n in (2.3,1.4,2.5,1.8))
+            rates.when = float('inf')
+            app.history.last = float('inf')
+            app.history.samples.clear()
+            app.history.samples.extend((i, (13+3*math.sin(i/7)+2*math.sin(i/3)+math.sin(i*1.5))*1024**2)
+                                       for i in range(301))
+            def panels(suffix):
+                app.tree.selection_set(key)
+                app.on_select()
+                take(root,'Manager'+suffix)
+                win = open_statistics(app, human)
+                take(win,'Statistics'+suffix)
+                win.select_period(300)
+                take(win,'History'+suffix)
+                win.destroy()
+                example = 'https://docs.example.org/Thiet-ke-san-pham.pdf'
+                win = app.add_dialog()
+                next(child for child in win.winfo_children()[0].winfo_children()
+                     if type(child) is ttk.Entry).insert(0,example)
+                take(win,'Add'+suffix)
+                win.destroy()
+                win = app.add_dialog(initial_url=example,capture=Capture(example,'Tài liệu thiết kế.pdf',threading.Event()))
+                take(win,'Review'+suffix)
+                win.destroy()
+                win = app.add_dialog(initial_url=url)
+                take(win,'Duplicate'+suffix)
+                win.destroy()
+                win = choose_columns(app)
+                win.update()
+                def validate_buttons(parent):
+                    for widget in parent.winfo_children():
+                        if isinstance(widget,ttk.Button):
+                            assert widget.winfo_ismapped() and widget.winfo_height()>=widget.winfo_reqheight(),widget
+                        validate_buttons(widget)
+                validate_buttons(win)
+                take(win,'Columns'+suffix)
+                win.destroy()
+                app.open_monitor(key)
+                win = app.monitors[key]
+                win.geometry('650x610+125+45')
+                take(win,'Segments'+suffix)
+                win.tabs.select(1)
+                take(win,'Workers'+suffix)
+                win.destroy()
+                win = app.browser_dialog()
+                take(win,'Handoff'+suffix)
+                win.destroy()
+            panels('')
+            app.toggle_details()
+            take(root,'List')
+            app.toggle_details()
+            app.toggle_theme()
+            panels('-Dark')
+            app.tree.selection_set(*app.tree.get_children()[:2])
+            take(root,'Selection')
+            if width > 1020:
+                root.geometry('1000x650+20+45')
+            root.update()
+            app.set_filter('active')
+            take(root,'Compact')
+            app.toggle_theme()
+            if sys.platform == 'darwin':
+                return
+            app.tree.selection_set(key)
+            win=open_rules(app)
+            take(win,'Rules')
+            win.destroy()
+        finally:
+            library.close()
+            root.destroy()
+
+
+if __name__=='__main__':
+    main()

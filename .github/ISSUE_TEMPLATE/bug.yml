@@ -1,0 +1,28 @@
+name: Bug report / Báo lỗi
+description: Reproduce a problem using sample data. Mô tả lỗi bằng dữ liệu mẫu.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include tokens, private URLs, profiles or database files. Use [private reporting](https://github.com/vietvanai/vietfetch/blob/main/SECURITY.md) for security issues.
+        Không đăng thông tin riêng tư hoặc chi tiết lỗ hổng ở đây.
+  - type: input
+    id: environment
+    attributes:
+      label: Version, OS, architecture / Phiên bản và hệ điều hành
+      placeholder: 0.9.0 RC2, Windows 11 x64, Python 3.12, Vietnamese
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps with sample data / Các bước dùng dữ liệu mẫu
+      placeholder: "1. Open a fresh library…"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual result / Kết quả mong đợi và thực tế
+    validations:
+      required: true

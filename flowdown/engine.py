@@ -21,8 +21,9 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from . import __version__
 from .vault import SourceVault
-from .schedule import validate_window
+from .schedule import validate_window, next_window
 
 CHUNK = 128 * 1024
 TIMEOUT = 15
@@ -129,7 +130,7 @@ OPENER = urllib.request.build_opener(SafeRedirect())
 
 
 def open_http(url, headers=None):
-    h = {'Accept-Encoding': 'identity', 'User-Agent': 'VietFetch/0.8'}
+    h = {'Accept-Encoding': 'identity', 'User-Agent': f'VietFetch/{__version__}'}
     h.update(headers or {})
     try:
         r = OPENER.open(urllib.request.Request(url, headers=h), timeout=TIMEOUT)
@@ -153,6 +154,17 @@ def open_http(url, headers=None):
     if r.headers.get('Content-Encoding', 'identity').lower() != 'identity':
         r.close(); raise DownloadError('Unexpected content encoding; download stopped safely.')
     return r
+
+
+def source_key(url):
+    # Keep query order and case, which can be meaningful for signed URLs.
+    parts = urllib.parse.urlsplit(validate_url(url))
+    host = parts.hostname.lower()
+    if ':' in host:
+        host = '[' + host + ']'
+    if parts.port is not None and parts.port != (443 if parts.scheme == 'https' else 80):
+        host += ':' + str(parts.port)
+    return resource_key(parts._replace(netloc=host, path=parts.path or '/').geturl())
 
 
 def resource_key(url):
@@ -249,6 +261,15 @@ def split_ranges(total: int, count: int):
     return [(total*i//n, total*(i+1)//n-1) for i in range(n)]
 
 
+def planned_ranges(total, connections, balance=False):
+    # Let faster workers claim a second block without adding connections.
+    # Keep small files cheap and never repartition an existing checkpoint.
+    blocks = min(connections, max(1, total // (48 * 1024)))
+    if balance and connections > 1 and total >= connections * 4 * 1024 * 1024:
+        blocks *= 2
+    return split_ranges(total, blocks)
+
+
 class Limiter:
     """Shared payload pacing, cancellable and dynamically configurable.
 
@@ -310,11 +331,19 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
+        for col, spec in (('balance','INTEGER NOT NULL DEFAULT 0'),('source_digest','TEXT'),('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
+        self.db.execute('CREATE INDEX IF NOT EXISTS source_index ON downloads(source_digest)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
         self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
         self._recover_publications()
+        self.restore_candidates = {
+            r['id']: (r['restore_state'] or r['state'], r['retry_at'])
+            for r in self.db.execute("SELECT * FROM downloads WHERE saved_source=1 AND vault_digest IS NOT NULL AND state!='completed'")
+            if (r['restore_state'] or r['state']) in ('queued','scheduled','probing','downloading','verifying','retry_wait')
+        }
+        self.db.execute("UPDATE downloads SET restore_state=NULL WHERE restore_state IS NOT NULL")
         self.db.execute("UPDATE downloads SET state='needs_link', error='Re-enter the source URL to resume safely.', retry_at=NULL, retry_count=0 WHERE state IN ('queued','probing','downloading','pausing','verifying','paused','error','needs_link','scheduled','retry_wait')")
         self.db.commit()
         self.urls = {}  # Private URLs are never written to this database.
@@ -322,6 +351,7 @@ class Engine:
         self.workers = {}
         self.stops = {}
         self.progress = {}
+        self.task_limiters = {}
         self.max_active = max(1, min(int(max_active), 3))
         settings = dict(self.db.execute('SELECT key,value FROM settings'))
         self.global_limiter = Limiter(settings['global_limit'])
@@ -375,6 +405,8 @@ class Engine:
 
     def _set(self, id, **fields):
         with self.lock:
+            if 'scheduled_at' in fields and fields['scheduled_at'] is None:
+                fields.update(repeat_days=0, repeat_name=None)
             fields['updated'] = time.time()
             sql = ','.join(f'{k}=?' for k in fields)
             self.db.execute(f'UPDATE downloads SET {sql} WHERE id=?', (*fields.values(), id))
@@ -403,6 +435,29 @@ class Engine:
                     self.retry_deadlines.pop(row['id'],None)
                     self._set(row['id'],state='error',retry_at=None,error='Automatic retry disabled or retry budget reduced.')
 
+    def appearance(self):
+        with self.lock:
+            values = dict(self.db.execute(
+                "SELECT key,value FROM settings WHERE key IN ('ui_english','ui_dark')"))
+        return ('en' if values.get('ui_english') == 1 else 'vi',
+                'dark' if values.get('ui_dark') == 1 else 'light')
+
+    def save_appearance(self, *, lang=None, theme=None):
+        changes = []
+        if lang is not None:
+            if lang not in ('vi', 'en'):
+                raise ValueError('Invalid language')
+            changes.append(('ui_english', int(lang == 'en')))
+        if theme is not None:
+            if theme not in ('light', 'dark'):
+                raise ValueError('Invalid theme')
+            changes.append(('ui_dark', int(theme == 'dark')))
+        try:
+            with self.lock, self.db:
+                self.db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)", changes)
+        except sqlite3.Error:
+            raise DownloadError('Could not save appearance settings.') from None
+
     def automatic_update_check(self):
         with self.lock:
             row = self.db.execute("SELECT value FROM settings WHERE key='auto_check_updates'").fetchone()
@@ -416,14 +471,35 @@ class Engine:
             raise DownloadError('Could not save the update preference.') from None
 
     def set_queue(self, id, queue_name, priority):
-        queue_name = queue_name.strip()
-        if len(queue_name) > 40 or any(ord(c)<32 for c in queue_name): raise DownloadError('Queue name must be 40 characters or fewer, without control characters.')
-        if type(priority) is not int or priority not in (-1,0,1): raise DownloadError('Choose low, normal, or high priority.')
+        self.edit_queue([id], queue_name=queue_name, priority=priority)
+
+    def edit_queue(self, ids, *, queue_name=None, priority=None, speed_limit=None):
+        """Apply only supplied fields, with speed in bytes per second."""
+        if queue_name is not None:
+            queue_name = queue_name.strip()
+            if len(queue_name) > 40 or any(ord(c)<32 for c in queue_name):
+                raise DownloadError('Queue name must be 40 characters or fewer, without control characters.')
+        if priority is not None and (type(priority) is not int or priority not in (-1,0,1)):
+            raise DownloadError('Choose low, normal, or high priority.')
+        if speed_limit is not None and (type(speed_limit) is not int or not 0 <= speed_limit <= 2**40):
+            raise DownloadError('Speed limit must be between 0 and 1 TiB/s.')
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            self._get(id)
-            self._set(id,queue_name=queue_name,priority=priority)
-            self._dispatch()
+            keys = tuple(dict.fromkeys(ids))
+            for key in keys:
+                self._get(key)
+            now = time.time()
+            with self.db:
+                self.db.executemany("""UPDATE downloads SET queue_name=COALESCE(?,queue_name),
+                    priority=COALESCE(?,priority), speed_limit=COALESCE(?,speed_limit),
+                    updated=? WHERE id=?""",
+                    [(queue_name, priority, speed_limit, now, key) for key in keys])
+            if speed_limit is not None:
+                for key in keys:
+                    if key in self.task_limiters:
+                        self.task_limiters[key].set_rate(speed_limit)
+            if priority is not None or queue_name is not None:
+                self._dispatch()
 
     def group_action(self, queue_name, action):
         """Act on a snapshot of an exact group, never the filtered UI subset.
@@ -434,9 +510,29 @@ class Engine:
         """
         if type(queue_name) is not str or action not in ('pause', 'resume'):
             raise DownloadError('Select an exact group and a valid action.')
+        return self._queue_action(queue_name, action)
+
+    def all_action(self, action):
+        if action not in ('pause', 'resume'):
+            raise DownloadError('Select an exact group and a valid action.')
+        return self._queue_action(None, action)
+
+    def selected_action(self, ids, action):
+        if action not in ('pause', 'resume'):
+            raise DownloadError('Select an exact group and a valid action.')
+        return self._queue_action(None, action, frozenset(ids))
+
+    def _queue_action(self, queue_name, action, selected=None):
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            rows = list(self.db.execute('SELECT * FROM downloads WHERE queue_name=? ORDER BY priority DESC, created, id', (queue_name,)))
+            query = 'SELECT * FROM downloads'
+            params = ()
+            if queue_name is not None:
+                query += ' WHERE queue_name=?'
+                params = (queue_name,)
+            rows = list(self.db.execute(query + ' ORDER BY priority DESC, created, id', params))
+            if selected is not None:
+                rows = [row for row in rows if row["id"] in selected]
             result = dict(total=len(rows), changed=0, skipped=0, needs_link=0, needs_review=0, schedules_cancelled=0)
             for row in rows:
                 id, state = row['id'], row['state']
@@ -454,7 +550,7 @@ class Engine:
                         result['needs_review'] += 1
                     elif state == 'paused' and id not in self.workers:
                         self.retry_deadlines.pop(id,None)
-                        self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+                        self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
                         result['changed'] += 1
                     else:
                         result['skipped'] += 1
@@ -462,7 +558,28 @@ class Engine:
             if action == 'resume': self._dispatch()
             return result
 
-    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True):
+    def folder_rules(self):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM preferences WHERE key='folders'").fetchone()
+            return json.loads(row[0]) if row else []
+
+    def save_folder_rules(self, rules):
+        from .filing import normalize
+        value = json.dumps([normalize(*rule) for rule in rules])
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO preferences VALUES ('folders',?)", (value,))
+
+    def duplicate(self, url):
+        key = source_key(url)
+        with self.lock:
+            row = self.db.execute('''SELECT id,name,state FROM downloads
+                WHERE source_digest=? OR (source_digest IS NULL AND
+                    (resource_key=? OR vault_digest=?))
+                ORDER BY state='completed', created DESC LIMIT 1''',
+                (key, resource_key(validate_url(url)), resource_key(validate_url(url)))).fetchone()
+            return dict(row) if row else None
+
+    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True, *, balance=False):
         url = validate_url(url)
         if not 1 <= int(connections) <= 16: raise DownloadError('Connections must be between 1 and 16.')
         if not 0 <= int(speed_limit) <= 2**40: raise DownloadError('Speed limit must be between 0 and 1 TiB/s.')
@@ -478,7 +595,7 @@ class Engine:
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
             try:
-                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now))
+                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,source_digest,balance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now,source_key(url),int(balance)))
                 self.db.commit()
             except sqlite3.IntegrityError:
                 self.db.rollback(); raise DownloadError('Destination reserved by another download.') from None
@@ -489,28 +606,104 @@ class Engine:
     def has_source(self, id):
         with self.lock: return id in self.urls
 
-    def schedule(self, id, start, end=None, new_url=None):
-        """Schedule an idle task once. Explicit user action required after restart."""
+    def schedule(self, id, start, end=None, new_url=None, *, repeat_days=0):
+        self.schedule_many([id], start, end, new_url=new_url, repeat_days=repeat_days)
+
+    def schedule_many(self, ids, start, end=None, *, gap_minutes=0, new_url=None, repeat_days=0):
+        """One common deadline, staggered earliest starts in the supplied order."""
+        keys = tuple(dict.fromkeys(ids))
+        if type(repeat_days) is not int or repeat_days not in (0,1,7):
+            raise ValueError('Choose daily or weekly recurrence.')
+        if repeat_days and end is not None and end - start > repeat_days * 86400:
+            raise ValueError('The stop time must not overlap the next occurrence.')
+        if type(gap_minutes) is not int or not 0 <= gap_minutes <= 1440:
+            raise ValueError('Choose an interval from 0 to 1440 minutes.')
+        if new_url is not None and len(keys) != 1:
+            raise DownloadError('Re-enter the source URL before scheduling.')
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            row = self._get(id)
-            if id in self.workers or row['state'] not in ('paused','queued','scheduled','error','needs_link','retry_wait'):
-                raise DownloadError('Pause an unfinished task before scheduling it.')
-            validate_window(start,end,time.time())
-            url = validate_url(new_url) if new_url is not None else self.urls.get(id)
-            if not url: raise DownloadError('Re-enter the source URL before scheduling.')
-            self.urls[id] = url
-            self.retry_deadlines.pop(id,None)
-            self._set(id,state='scheduled',scheduled_at=start,stop_at=end,error=None,origin=public_url(url),retry_count=0,retry_at=None)
+            now = time.time()
+            updates = []
+            for index, key in enumerate(keys):
+                row = self._get(key)
+                if key in self.workers or row['state'] not in ('paused','queued','scheduled','error','needs_link','retry_wait'):
+                    raise DownloadError('Pause an unfinished task before scheduling it.')
+                when = start + index * gap_minutes * 60
+                validate_window(when, end, now)
+                url = validate_url(new_url) if new_url is not None else self.urls.get(key)
+                if not url: raise DownloadError('Re-enter the source URL before scheduling.')
+                updates.append((when, end, public_url(url), source_key(url), now, repeat_days,
+                                (row['repeat_name'] or row['name']) if repeat_days else None, key))
+            with self.db:
+                self.db.executemany("""UPDATE downloads SET state='scheduled',scheduled_at=?,
+                    stop_at=?,origin=?,source_digest=?,updated=?,repeat_days=?,repeat_name=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
+            if new_url is not None:
+                if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
+                    self._set(keys[0], vault_digest=None)
+                self.urls[keys[0]] = url
+            for key in keys:
+                self.retry_deadlines.pop(key, None)
 
     def cancel_schedule(self, id):
+        self.cancel_schedules([id])
+
+    def cancel_schedules(self, ids):
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
-            row=self._get(id)
-            if id in self.workers or row['state'] not in ('scheduled','queued','paused','needs_link','error','retry_wait') or row['scheduled_at'] is None:
-                raise DownloadError('No idle schedule to cancel.')
-            self.retry_deadlines.pop(id,None)
-            self._set(id,state='paused' if row['state'] in ('scheduled','queued','retry_wait') else row['state'],scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+            updates = []
+            for key in dict.fromkeys(ids):
+                row = self._get(key)
+                state = row['state']
+                if key in self.workers or state not in ('scheduled','queued','paused','needs_link','error','retry_wait') or row['scheduled_at'] is None:
+                    raise DownloadError('No idle schedule to cancel.')
+                updates.append(('paused' if state in ('scheduled','queued','retry_wait') else state, time.time(), key))
+            with self.db:
+                self.db.executemany("""UPDATE downloads SET state=?,updated=?,scheduled_at=NULL,
+                    stop_at=NULL,repeat_days=0,repeat_name=NULL,retry_at=NULL,retry_count=0 WHERE id=?""", updates)
+            for _, _, key in updates:
+                self.retry_deadlines.pop(key, None)
+
+    def _expire_window(self, key, now):
+        with self.lock:
+            row = self._get(key)
+            self.retry_deadlines.pop(key, None)
+            if self.closed and (row['repeat_days'] or row['restore_state']):
+                self._set(key, state='needs_link', retry_at=None, error='Re-enter URL and confirm a new schedule.')
+            elif row['repeat_days'] and row['stop_at'] is not None and now >= row['stop_at']:
+                start, end = next_window(row['scheduled_at'], row['stop_at'], row['repeat_days'], now)
+                self._set(key, state='scheduled', scheduled_at=start, stop_at=end,
+                          retry_at=None, retry_count=0, error=None)
+            else:
+                self._set(key, state='paused', scheduled_at=None, stop_at=None, retry_at=None,
+                          error='Scheduled window ended before transfer started.' if row['state'] in ('queued','scheduled','retry_wait') else None)
+
+    def _repeat_completed(self, row, url):
+        # Called under the engine lock after successful verification and publication.
+        now = time.time()
+        start, end = next_window(row['scheduled_at'], row['stop_at'], row['repeat_days'], now)
+        original = Path(row['repeat_name'] or row['name'])
+        parent = Path(row['target']).parent
+        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(start))
+        suffix = original.suffix[:40]
+        stem = original.stem[:100]
+        key = uuid.uuid4().hex
+        for i in range(1000):
+            name = f"{stem}-{stamp}{'-'+str(i) if i else ''}{suffix}"
+            target = parent / name
+            if not os.path.lexists(target) and not self.db.execute(
+                    'SELECT 1 FROM downloads WHERE target=?', (str(target),)).fetchone():
+                break
+        else:
+            raise DownloadError('Destination reserved by another download.')
+        with self.db:
+            self.db.execute("""INSERT INTO downloads
+                (id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,
+                 priority,queue_name,scheduled_at,stop_at,repeat_days,repeat_name,source_digest,balance)
+                VALUES(?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (key,name,public_url(url),str(target),row['connections'],row['expected_hash'],
+                 row['speed_limit'],now,now,row['priority'],row['queue_name'],start,end,
+                 row['repeat_days'],original.name,source_key(url),row['balance']))
+        self.urls[key] = url
 
     def _schedule_loop(self):
         while not self._scheduler_stop.wait(.2):
@@ -527,9 +720,9 @@ class Engine:
             if end is not None and now >= end:
                 if st in ('scheduled','queued','retry_wait'):
                     self.retry_deadlines.pop(id,None)
-                    self._set(id,state='paused',scheduled_at=None,stop_at=None,retry_at=None,error='Scheduled window ended before transfer started.')
+                    self._expire_window(id, now)
                 elif st in ('probing','downloading') and id in self.stops:
-                    self._set(id,state='pausing',scheduled_at=None,stop_at=None,error=None)
+                    self._set(id,state='pausing',error=None)
                     self.stops[id].set()
             elif st == 'scheduled' and now >= row['scheduled_at']:
                 if id not in self.urls:
@@ -557,7 +750,7 @@ class Engine:
             now = time.time()
             if row['scheduled_at'] is not None and now < row['scheduled_at']: continue
             if row['stop_at'] is not None and now >= row['stop_at']:
-                self._set(id,state='paused',scheduled_at=None,stop_at=None,error='Scheduled window ended before transfer started.'); continue
+                self._expire_window(id, now); continue
             url = self.urls.get(id)
             if not url:
                 self._set(id, state='needs_link', error='Enter the source URL.'); continue
@@ -584,12 +777,63 @@ class Engine:
             if self.closed: raise DownloadError('VietFetch is closing.')
             row = self._get(id)
             if id in self.workers or row['state'] == 'completed': raise DownloadError('Task cannot be resumed now.')
-            if new_url is not None: self.urls[id] = validate_url(new_url)
+            if new_url is not None:
+                url = validate_url(new_url)
+                if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
+                    self._set(id, vault_digest=None)
+                self.urls[id] = url
             if id not in self.urls:
                 self._set(id,state='needs_link',error='Re-enter the source URL.'); return
             self.retry_deadlines.pop(id,None)
-            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
             self._dispatch()
+
+    def startup_options(self):
+        with self.lock:
+            values = dict(self.db.execute("SELECT key,value FROM settings WHERE key IN ('restore_queue','browser_start')"))
+            return tuple(values.get(key, 0) == 1 for key in ('restore_queue','browser_start'))
+
+    def save_startup_options(self, restore, browser):
+        with self.lock, self.db:
+            self.db.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
+                                [('restore_queue', int(restore)), ('browser_start', int(browser))])
+
+    def restore_queue(self):
+        """Consume the startup snapshot once, admitting saved sources before dispatch."""
+        with self.lock:
+            if self.closed or not self.startup_options()[0]:
+                return 0, 0
+            candidates, self.restore_candidates = self.restore_candidates, {}
+            restored = 0
+            for key, (previous, retry_at) in candidates.items():
+                row = self._get(key)
+                if (row['state'] != 'needs_link' or not row['saved_source'] or
+                        (row['mode']=='single' and (row['downloaded'] or (self._workdir(row)/'single.part').exists()))
+                        or os.path.lexists(row['target'])):
+                    continue
+                try:
+                    url = self.vault.read(key)
+                    if not url or hashlib.sha256(url.encode()).hexdigest() != row['vault_digest']:
+                        continue
+                    url = validate_url(url)
+                except (ValueError, DownloadError, OSError):
+                    continue
+                now = time.time()
+                start, end = row['scheduled_at'], row['stop_at']
+                if end is not None and end <= now:
+                    if not row['repeat_days'] or start is None:
+                        continue
+                    start, end = next_window(start, end, row['repeat_days'], now)
+                state = 'scheduled' if start is not None and start > now else 'queued'
+                if previous == 'retry_wait' and retry_at and retry_at > now and state == 'queued':
+                    state = 'retry_wait'
+                    self.retry_deadlines[key] = time.monotonic() + retry_at-now
+                self.urls[key] = url
+                self._set(key, state=state, scheduled_at=start, stop_at=end, error=None,
+                          retry_at=retry_at if state=='retry_wait' else None)
+                restored += 1
+            self._dispatch()
+            return restored, len(candidates)-restored
 
     def remember_source(self, id):
         with self.lock:
@@ -603,13 +847,20 @@ class Engine:
             # interruption, a missing vault item is handled like an expired link.
             if not row['saved_source']:
                 self._set(id, saved_source=1)
-            self.vault.save(id, url)
+            self._set(id, vault_digest=None)
+            try:
+                self.vault.save(id, url)
+            except ValueError:
+                if not row['saved_source']:
+                    self._set(id, saved_source=0)
+                raise
+            self._set(id, vault_digest=hashlib.sha256(url.encode()).hexdigest())
 
     def forget_source(self, id):
         with self.lock:
             if self._get(id)['saved_source']:
                 self.vault.delete(id)
-                self._set(id, saved_source=0)
+                self._set(id, saved_source=0, vault_digest=None)
 
     def resume_from_vault(self, id):
         with self.lock:
@@ -620,7 +871,7 @@ class Engine:
                 raise DownloadError('No saved source is available for this download.')
             url = self.vault.read(id)
             if url is None:
-                self._set(id, saved_source=0)
+                self._set(id, saved_source=0, vault_digest=None)
                 raise DownloadError('The saved source is missing. Re-enter the download URL.')
             self.resume(id, url)
 
@@ -639,17 +890,17 @@ class Engine:
             self.db.execute('DELETE FROM downloads WHERE id=?',(id,)); self.db.commit()
             self.urls.pop(id,None); self.progress.pop(id,None); self.retry_deadlines.pop(id,None)
 
-    def _update_progress(self, id, downloaded, total, started, initial):
+    def _update_progress(self, id, downloaded, total, started, initial, segments=(), worker_bytes=()):
         with self.lock:
             elapsed = max(time.monotonic()-started, 0.1)
-            self.progress[id] = {'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
+            self.progress[id] = {'started': started, 'worker_bytes': worker_bytes, 'segments': segments, 'downloaded': downloaded, 'total': total, 'speed': max(0,(downloaded-initial)/elapsed)}
 
     def _run(self, id, url, stop):
         row = self._get(id); work = self._workdir(row)
         try:
             self._download(id, row, url, stop, work)
         except Paused:
-            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None)
+            self._expire_window(id, time.time())
         except TransientError as e:
             with self.lock:
                 current = self._get(id)
@@ -658,16 +909,19 @@ class Engine:
                     host = urllib.parse.urlsplit(url).hostname
                     self.host_cooldown[host] = max(self.host_cooldown.get(host,0),time.monotonic()+delay)
                 if stop.is_set() or self.closed or (current['stop_at'] is not None and time.time()+delay >= current['stop_at']):
-                    self._set(id,state='paused',error='Retry cancelled or outside scheduled window.',scheduled_at=None,stop_at=None,retry_at=None)
+                    if current['repeat_days'] and current['stop_at'] is not None and not self.closed:
+                        self._expire_window(id, max(time.time(), current['stop_at']))
+                    else:
+                        self._set(id,state='paused',error='Retry cancelled or outside scheduled window.',scheduled_at=None,stop_at=None,retry_at=None)
                 elif current['retry_count'] < self.max_retries and delay <= 300:
                     self.retry_deadlines[id] = time.monotonic()+delay
                     self._set(id,state='retry_wait',retry_count=current['retry_count']+1,retry_at=time.time()+delay,error=str(e))
                 else:
                     self._set(id,state='error',retry_at=None,error=str(e)+' Retry budget exhausted or server requested a long delay.')
         except NeedsLink as e:
-            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None) if stop.is_set() else self._set(id,state='needs_link',error=str(e),retry_at=None)
+            self._expire_window(id, time.time()) if stop.is_set() else self._set(id,state='needs_link',error=str(e),retry_at=None)
         except DownloadError as e:
-            self._set(id,state='paused',error=None,scheduled_at=None,stop_at=None,retry_at=None) if stop.is_set() else self._set(id,state='error',error=str(e),retry_at=None)
+            self._expire_window(id, time.time()) if stop.is_set() else self._set(id,state='error',error=str(e),retry_at=None)
         except OSError as e:
             self._set(id,state='error',error=disk_error(e))
         except (http.client.HTTPException, sqlite3.Error):
@@ -676,10 +930,20 @@ class Engine:
             self._set(id,state='error',error='Unexpected engine error; partial data retained.')
         finally:
             with self.lock:
+                self.task_limiters.pop(id, None)
                 p = self.progress.pop(id,None)
                 if p and self._get(id)['state'] != 'completed': self._set(id,downloaded=int(p['downloaded']))
                 self.workers.pop(id,None); self.stops.pop(id,None)
-                if self._get(id)['state'] == 'completed': self.urls.pop(id,None)
+                if self._get(id)['state'] == 'completed':
+                    if row['repeat_days']:
+                        try:
+                            latest = self._get(id)
+                            row.update(speed_limit=latest['speed_limit'], priority=latest['priority'],
+                                       queue_name=latest['queue_name'])
+                            self._repeat_completed(row, url)
+                        except (OSError, ValueError, OverflowError, sqlite3.Error, DownloadError):
+                            self._set(id, error='Could not create the next scheduled download.')
+                    self.urls.pop(id,None)
                 self._dispatch()
 
     def _download(self,id,row,url,stop,work):
@@ -696,11 +960,14 @@ class Engine:
                 raise DownloadError('Remote identity changed or cannot be verified. Original partials preserved; use original link or create a new task.')
             ranges = json.loads(row['ranges'])
         elif mode == 'ranged':
-            ranges = split_ranges(info.total, row['connections'])
+            ranges = planned_ranges(info.total, row['connections'], row['balance'])
         else: ranges = []
         if stop.is_set(): raise Paused()
         self._set(id,state='downloading',total=info.total,etag=info.etag,resource_key=info.identity,mode=mode,ranges=json.dumps(ranges),error=None,downloaded=0,publish_hash=None,publish_size=None)
-        started = time.monotonic(); limiter = Limiter(row['speed_limit']); counts = {}; hashes = {}; plock = threading.Lock()
+        # The user may have changed the limit while the probe was in flight.
+        with self.lock:
+            limiter = self.task_limiters[id] = Limiter(self._get(id)['speed_limit'])
+        started = time.monotonic(); counts = {}; hashes = {}; plock = threading.Lock()
         if mode == 'ranged':
             for a,b in ranges:
                 f = work/f'{a}-{b}.part'
@@ -708,7 +975,13 @@ class Engine:
             initial = sum(counts.values())
             # Reserve for remaining segments and full merged file.
             require_space(target.parent, 2*info.total-initial)
-            self._update_progress(id,initial,info.total,started,initial)
+            workers = {}
+            def report_segments():
+                # Called before workers start, or while holding plock.
+                snapshot = tuple((counts[a], b-a+1) for a,b in ranges)
+                self._update_progress(id, sum(counts.values()), info.total, started, initial, snapshot, tuple(workers.values()))
+
+            report_segments()
             abort = threading.Event()
             def transfer_segment(a,b):
                 f = work/f'{a}-{b}.part'; n = counts[a]; digest = hashes[a]; committed = n
@@ -732,8 +1005,10 @@ class Engine:
                                 if n-committed >= 1024*1024 and n < b-a+1:
                                     checkpoint(f,out,n,digest); committed = n
                                 with plock:
+                                    worker = threading.get_ident()
+                                    workers[worker] = workers.get(worker, 0) + len(buf)
                                     counts[a] = n
-                                    self._update_progress(id,sum(counts.values()),info.total,started,initial)
+                                    report_segments()
                             if read_http(r,1):
                                 # Preserve only the previously committed prefix.
                                 out.truncate(committed); out.flush(); os.fsync(out.fileno())
@@ -842,6 +1117,10 @@ class Engine:
 
     def close(self):
         with self.lock:
+            if self.closed: return
+            self.db.execute("""UPDATE downloads SET restore_state=state WHERE saved_source=1
+                AND vault_digest IS NOT NULL AND state IN ('downloading','probing','verifying')""")
+            self.db.commit()
             self.closed = True
             self._scheduler_stop.set()
             for id,stop in self.stops.items(): stop.set()
