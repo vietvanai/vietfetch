@@ -22,12 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15, macos-15-intel]
+        os: [macos-26, macos-26-intel, macos-15, macos-15-intel]
         browser: [edge, brave, firefox]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 16
     env:
-      TARGET_ARCH: ${{ matrix.os != 'macos-15-intel' && 'arm64' || 'x64' }}
+      TARGET_ARCH: ${{ !endsWith(matrix.os, '-intel') && 'arm64' || 'x64' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,8 +53,9 @@ jobs:
           lipo "$bin" -verify_arch "$(uname -m)"
           echo "VF_BIN=$bin" >> "$GITHUB_ENV"
       - name: Prepare permission and restart checks on macOS 26
-        if: matrix.os == 'macos-26'
+        if: startsWith(matrix.os, 'macos-26')
         run: |
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           swiftc tools/mac_prompt.swift -o mac_prompt
           echo 'VF_FIRST_PERMISSION=1' >> "$GITHUB_ENV"
       - name: Install Firefox extension test driver

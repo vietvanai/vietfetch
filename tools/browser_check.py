@@ -131,6 +131,8 @@ def confirm_in_app(engine, item, target, kind):
         dialog.attributes('-topmost', True)
         dialog.update()
         entries = [w for w in controls(dialog) if type(w) is ttk.Entry]
+        assert len(entries) == 5
+        assert Path(entries[1].get()).name == item.name or not item.name
         assert entries[0].instate(['readonly']) and entries[0].get() == item.url
         button = next(w for w in controls(dialog) if isinstance(w,ttk.Button)
                       and w.cget('text') == app.t('start'))

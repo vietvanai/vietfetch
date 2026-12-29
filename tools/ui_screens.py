@@ -11,7 +11,10 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from flowdown.app import App
+from flowdown.app import App, human
+from flowdown.statistics_view import open_statistics
+from flowdown.browser_bridge import Capture
+import threading, math
 from flowdown.dashboard import choose_columns
 from flowdown.engine import Engine
 from flowdown.rule_editor import open_rules
@@ -70,10 +73,31 @@ def main():
                 [0,2,4,3,5,5,4,7,8,6,5,6,7,4,4,5,4,6,7,8,7,6,8,8,7,5,6,8,9,7,8]))
             rates.workers = tuple(n*1024**2 for n in (2.3,1.4,2.5,1.8))
             rates.when = float('inf')
+            app.history.last = float('inf')
+            app.history.samples.clear()
+            app.history.samples.extend((i, (13+3*math.sin(i/7)+2*math.sin(i/3)+math.sin(i*1.5))*1024**2)
+                                       for i in range(301))
             def panels(suffix):
                 app.tree.selection_set(key)
                 app.on_select()
                 take(root,'Manager'+suffix)
+                win = open_statistics(app, human)
+                take(win,'Statistics'+suffix)
+                win.select_period(300)
+                take(win,'History'+suffix)
+                win.destroy()
+                example = 'https://docs.example.org/Thiet-ke-san-pham.pdf'
+                win = app.add_dialog()
+                next(child for child in win.winfo_children()[0].winfo_children()
+                     if type(child) is ttk.Entry).insert(0,example)
+                take(win,'Add'+suffix)
+                win.destroy()
+                win = app.add_dialog(initial_url=example,capture=Capture(example,'Tài liệu thiết kế.pdf',threading.Event()))
+                take(win,'Review'+suffix)
+                win.destroy()
+                win = app.add_dialog(initial_url=url)
+                take(win,'Duplicate'+suffix)
+                win.destroy()
                 win = choose_columns(app)
                 take(win,'Columns'+suffix)
                 win.destroy()
@@ -107,11 +131,6 @@ def main():
             win=open_rules(app)
             take(win,'Rules')
             win.destroy()
-            app.add_dialog(initial_url=url)
-            win=next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
-            take(win,'Duplicate')
-            win.destroy()
-
         finally:
             library.close()
             root.destroy()

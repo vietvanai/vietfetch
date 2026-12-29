@@ -150,33 +150,81 @@ class RowBars:
 
 
 def choose_columns(app):
-    vi = app.lang == 'vi'
-    title = 'Tùy chỉnh cột' if vi else 'Choose columns'
-    win = app.dialog(title, 520, 410)
-    win.minsize(520, 410)
-    body = ttk.Frame(win, padding=22)
-    body.pack(fill='both', expand=True)
-    ttk.Label(body, text=title, style='Heading.TLabel').pack(anchor='w')
-    ttk.Label(body, style='Muted.TLabel', text='Chế độ vừa cửa sổ tự ẩn các cột thiếu chỗ.'
-              if vi else 'Fit mode hides columns when space is limited.').pack(anchor='w', pady=8)
+    from . import layout
+    vi = app.lang=='vi'
+    title = 'Bố cục bảng tải' if vi else 'Download table layout'
+    win = app.dialog(title, 580, 606)
+    win.minsize(580,606)
+    body = ttk.Frame(win,padding=16)
+    body.pack(fill='both',expand=True)
+    ttk.Label(body,text=title,style='Heading.TLabel').pack(anchor='w')
+    ttk.Label(body,text='Ghi nhớ sau khi mở lại. Chế độ vừa cửa sổ tự co tên tệp và ẩn cột thiếu chỗ.'
+              if vi else 'Saved across restarts. Fit mode resizes names and hides columns as needed.',
+              style='Muted.TLabel', wraplength=540).pack(anchor='w',pady=(4,8))
     grid = ttk.Frame(body)
     grid.pack(fill='x')
-    checks = {}
-    for i, key in enumerate(app.column_order):
-        checks[key] = tk.BooleanVar(win, value=key not in app.hidden_columns)
-        btn = ttk.Checkbutton(grid, text=app.t(key), variable=checks[key], style='Column.TCheckbutton')
-        btn.grid(row=i%7, column=i//7, sticky='w', pady=5)
-        grid.columnconfigure(i//7, weight=1)
-        if key == 'file':
-            btn.state(['disabled'])
+    grid.columnconfigure(0,weight=1)
+    for col, label in enumerate(('Hiển thị','Rộng (px)','Thứ tự') if vi else ('Visible','Width (px)','Order')):
+        ttk.Label(grid,text=label,style='Muted.TLabel').grid(row=0,column=col,columnspan=2 if col==2 else 1,sticky='w',padx=6)
+    order = list(app.preferred_order or app.column_order)
+    checks, widths, controls = {}, {}, {}
+    full = tk.BooleanVar(win,value=app.full_table)
+    def arrange():
+        for pos,key in enumerate(order):
+            for col, widget in enumerate(controls[key]):
+                widget.grid(row=pos+1,column=col,padx=5,pady=1,sticky='w')
+            controls[key][2].configure(state='disabled' if pos<2 else 'normal')
+            controls[key][3].configure(state='disabled' if pos in (0,len(order)-1) else 'normal')
+    def move(key,step):
+        i = order.index(key)
+        order[i],order[i+step] = order[i+step],order[i]
+        arrange()
+    for key in order:
+        checks[key] = tk.BooleanVar(win,value=key not in app.hidden_columns)
+        widths[key] = tk.StringVar(win,value=str(app.widths.get(key,layout.DEFAULTS[key])))
+        check = ttk.Checkbutton(grid,text=app.t(key),variable=checks[key],style='Column.TCheckbutton')
+        if key=='file':
+            check.state(['disabled'])
+        controls[key] = (check,ttk.Spinbox(grid,from_=layout.MINIMUM[key],to=1200,width=7,
+                                        textvariable=widths[key],style='Width.TSpinbox'),
+                         ttk.Button(grid,text='↑',width=3,style='Nav.TButton',command=lambda k=key:move(k,-1)),
+                         ttk.Button(grid,text='↓',width=3,style='Nav.TButton',command=lambda k=key:move(k,1)))
+    arrange()
+    ttk.Checkbutton(body,text='Hiện đủ cột đã chọn, cuộn ngang khi cần' if vi else 'Show all selected columns with horizontal scrolling',
+                    variable=full,style='Column.TCheckbutton').pack(anchor='w',pady=5)
+    error = ttk.Label(body,foreground=app.c['danger'])
+    error.pack(anchor='w')
+    def reset():
+        order[:] = app.column_order
+        for key in order:
+            checks[key].set(True)
+            widths[key].set(str(layout.DEFAULTS[key]))
+        full.set(False)
+        error.configure(text='')
+        arrange()
     def apply():
+        sizes = {}
+        for key in order:
+            try:
+                value = int(widths[key].get())
+                if not layout.MINIMUM[key]<=value<=1200:
+                    raise ValueError()
+            except ValueError:
+                error.configure(text=f'{app.t(key)} · {layout.MINIMUM[key]} – 1200 px')
+                controls[key][1].focus_set()
+                return
+            if value!=layout.DEFAULTS[key]:
+                sizes[key] = value
+        app.widths = sizes
+        app.preferred_order = tuple(order) if tuple(order)!=app.column_order else ()
         app.hidden_columns = {key for key, var in checks.items() if not var.get()}
+        app.full_table = full.get()
         app.fit_columns()
-        app.bars.schedule()
         win.destroy()
+        layout.remember(app)
     actions = ttk.Frame(body)
-    actions.pack(side='bottom', fill='x')
-    ttk.Button(actions, text='Chọn tất cả' if vi else 'Select all', command=lambda: [v.set(True) for v in checks.values()]).pack(side='left')
-    ttk.Button(actions, text='Áp dụng' if vi else 'Apply', style='Primary.TButton', command=apply).pack(side='right')
-    ttk.Button(actions, text=app.t('close'), command=win.destroy).pack(side='right', padx=6)
+    actions.pack(side='bottom',fill='x')
+    ttk.Button(actions,text='Mặc định' if vi else 'Defaults',command=reset).pack(side='left')
+    ttk.Button(actions,text='Áp dụng' if vi else 'Apply',style='Primary.TButton',command=apply).pack(side='right')
+    ttk.Button(actions,text=app.t('close'),command=win.destroy).pack(side='right',padx=6)
     return win

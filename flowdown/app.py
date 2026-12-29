@@ -16,7 +16,8 @@ from pathlib import Path
 from . import __version__
 from .messages import diagnostic
 from .power import FinishPlan, request_shutdown
-from . import login
+from . import login, layout
+from .statistics_view import History, open_statistics
 from .toolbar import build_toolbar
 from .transfer_view import TransferWindow
 from .dashboard import Graph, RowBars, choose_columns, sample_active
@@ -312,6 +313,9 @@ class App:
         self.rates = {}
         self.full_table = False
         self.show_details = True
+        self.history = History()
+        self.render_statistics = None
+        layout.restore(self)
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__}'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
         self.poll_after = self.update_after = None
         self.update_queue = SimpleQueue()
@@ -397,6 +401,8 @@ class App:
                     background=c['side'], bordercolor=c['line'], lightcolor=c['line'], darkcolor=c['line'])
         s.map('Transfer.TNotebook.Tab', background=[('selected',c['primary']),('active',c['selected'])],
               foreground=[('selected',c['on']),('active',c['text'])])
+        s.configure('Width.TSpinbox',fieldbackground=c['panel'],foreground=c['text'],background=c['side'],
+                    arrowcolor=c['text'],insertcolor=c['text'],padding=2)
         s.configure('Column.TCheckbutton', background=c['bg'], foreground=c['text'])
         s.map('Column.TCheckbutton', background=[('active',c['selected'])])
         ttk.Label(side,text=self.t('category').upper(),style='Side.TLabel',
@@ -414,7 +420,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC1", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC2", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -475,6 +481,7 @@ class App:
         self.tree.tag_configure('stripe', background='#F3F8F8' if self.theme=='light' else '#182628')
         self.tree.bind('<Configure>', self.fit_columns)
         self.bars = RowBars(self, scroll, hscroll)
+        layout.bind_resize(self)
         self.column_view = None
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
@@ -488,6 +495,8 @@ class App:
         self.detail=tk.Text(detail_body,wrap='word',height=12,borderwidth=0,highlightthickness=0,bg=c['panel'],fg=c['text'],font=('TkDefaultFont',10),state='disabled'); ds=ttk.Scrollbar(detail_body,orient='vertical',command=self.detail.yview); self.detail.configure(yscrollcommand=ds.set); ds.pack(side='right',fill='y'); self.detail.pack(side='left',fill='both',expand=True)
         band = ttk.Frame(main, style='Panel.TFrame', padding=(12,8))
         band.pack(side='bottom', fill='x', pady=(10,0), before=body)
+        ttk.Button(band,text='Thống kê' if self.lang=='vi' else 'Statistics',style='Nav.TButton',
+                   command=lambda: open_statistics(self,human)).pack(side='right',padx=(12,0))
         self.footer = ttk.Label(band, style='Panel.TLabel')
         self.footer.pack(side='left')
         self.totals = ttk.Label(band, style='Panel.TLabel', font=('TkDefaultFont',10,'bold'))
@@ -523,6 +532,7 @@ class App:
 
     def toggle_details(self):
         self.show_details = not self.show_details
+        layout.remember(self)
         if self.show_details:
             self.detail_panel.pack(side='right', fill='y', padx=(12, 0), before=self.table_container)
         else:
@@ -530,6 +540,7 @@ class App:
 
     def toggle_columns(self):
         self.full_table = not self.full_table
+        layout.remember(self)
         self.fit_columns()
         self.tree.xview_moveto(0)
 
@@ -537,25 +548,27 @@ class App:
         if not self.column_view:
             return
         self.layout_button.configure(text=self.t('fit_table' if self.full_table else 'full_table'))
-        columns = tuple(k for k in self.column_order if k not in self.hidden_columns)
+        columns = tuple(k for k in (self.preferred_order or self.column_order) if k not in self.hidden_columns)
         self.bars.schedule()
         width_px = self.tree.winfo_width()
         if self.full_table:
-            self.tree.column('file', stretch=True, width=210)
+            for key in columns:
+                self.tree.column(key,stretch=False,width=self.widths.get(key,layout.DEFAULTS[key]))
         else:
             # Reserve room for the filename. Always expose the primary status or
             # schedule, then show only complete columns in priority order.
             # Tk 8.6 can leave the initial 210 px width in place when the
             # displaycolumns set changes after mapping (notably on Aqua).
             compact = width_px < 560
-            for name, narrow, normal in [('status',114,138), ('progress',138,150), ('speed',94,104)]:
-                self.tree.column(name, width=narrow if compact else normal)
+            narrow = {'status':114,'progress':138,'speed':94} if compact else {}
+            for key in columns[1:]:
+                self.tree.column(key,width=self.widths.get(key,narrow.get(key,layout.DEFAULTS[key])))
             reserve = 115 if compact else 150
             remaining = width_px - reserve - 4
             chosen = ['file']
             for name in columns[1:]:
                 width = self.tree.column(name, 'width')
-                if width > remaining and len(chosen) >= 2:
+                if width > remaining:
                     break
                 chosen.append(name)
                 remaining -= width
@@ -719,6 +732,9 @@ class App:
         self.group_action_button.configure(text=self.t('all_action' if self.queue_filter is None else 'group_action'), state='normal' if rows else 'disabled')
         cap=self.engine.settings()['global_limit']
         sample_active(self, rows)
+        self.history.sample(rows)
+        if self.render_statistics:
+            self.render_statistics()
         type_counts = Counter(category_for(row['name']) for row in rows)
         for key, button in self.types.items():
             button.configure(text=f'{self.t(key)}  {type_counts[key]}',
@@ -1369,10 +1385,31 @@ class App:
         win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
     def add_dialog(self,initial_url=None,capture=None):
         if self.closing:return
-        w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),680,630); w.minsize(650,610); f=ttk.Frame(w,padding=(20,10 if capture else 20)); f.pack(fill='both',expand=True)
+        title = self.t('browser_review') if initial_url else self.t('new')
+        w=self.dialog(title,710,610)
+        w.minsize(680,595)
+        f=ttk.Frame(w,padding=(20,12))
+        f.pack(fill='both',expand=True)
+        header = ttk.Frame(f,style='Panel.TFrame',padding=(14,10))
+        header.grid(row=0,column=0,columnspan=2,sticky='ew',pady=(0,4))
+        ttk.Label(header,text=title,style='Panel.TLabel',font=('TkDefaultFont',14,'bold')).pack(anchor='w')
+        preview = ttk.Label(header,style='Panel.TLabel',foreground=self.c['primary'],width=1)
+        preview.pack(fill='x',pady=(4,0))
         vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
         for i,k in enumerate(vals):
-            ttk.Label(f,text=self.t(k)).grid(row=i*2,column=0,columnspan=2,sticky='w',pady=(7,3)); ent=ttk.Entry(f,textvariable=vals[k]); ent.grid(row=i*2+1,column=0,sticky='ew',padx=(0,8));
+            if i<3:
+                ttk.Label(f,text=self.t(k)).grid(row=i*2+1,column=0,columnspan=2,sticky='w',pady=(6,2))
+                ent=ttk.Entry(f,textvariable=vals[k])
+                ent.grid(row=i*2+2,column=0,columnspan=2 if i==2 else 1,sticky='ew',padx=(0,8))
+            else:
+                if i==3:
+                    options=ttk.Frame(f)
+                    options.grid(row=7,column=0,columnspan=2,sticky='ew',pady=(8,3))
+                    options.columnconfigure(0,weight=1)
+                    options.columnconfigure(1,weight=2)
+                ttk.Label(options,text=self.t(k)).grid(row=0,column=i-3,sticky='w')
+                ent=ttk.Entry(options,textvariable=vals[k],width=10)
+                ent.grid(row=1,column=i-3,sticky='ew',padx=(0,8),pady=3)
             if k=='url':
                 ent.focus_set()
                 if capture: ent.configure(state='readonly')
@@ -1382,14 +1419,14 @@ class App:
                             vals['url'].set(validate_url(w.clipboard_get().strip()))
                         except (tk.TclError, DownloadError, ValueError):
                             error.configure(text=self.t('bad_clipboard'))
-                    ttk.Button(f,text=self.t('paste'),command=paste).grid(row=1,column=1)
+                    ttk.Button(f,text=self.t('paste'),command=paste).grid(row=2,column=1)
             if k=='destination':
                 def browse():
                     try: name=suggested_name(validate_url(vals['url'].get()))
                     except DownloadError: name='download'
                     path=filedialog.asksaveasfilename(parent=w,initialfile=name,initialdir=str(Path.home()/'Downloads'))
                     if path:vals['destination'].set(path)
-                ttk.Button(f,text=self.t('browse'),command=browse).grid(row=i*2+1,column=1)
+                ttk.Button(f,text=self.t('browse'),command=browse).grid(row=4,column=1)
         f.columnconfigure(0,weight=1)
         error=ttk.Label(f,text=self.t('browser_confirm_hint') if initial_url else '',foreground=self.c['danger'],wraplength=600); error.grid(row=10,column=0,columnspan=2,sticky='w',pady=(8,0))
         if capture:
@@ -1417,7 +1454,7 @@ class App:
             timer_bar = ttk.Progressbar(notice,maximum=90)
             timer_bar.pack(fill='x',pady=(5,0))
             error.configure(text='')
-            w.geometry('680x640')
+            w.geometry('710x635')
             countdown()
             if not capture.pending(): return
         rules = self.engine.folder_rules()
@@ -1455,6 +1492,17 @@ class App:
             except (DownloadError, ValueError, OSError):
                 automatic[0] = ''
             vals['destination'].set(automatic[0])
+        def describe(*args):
+            path = Path(vals['destination'].get())
+            if not path.name:
+                preview.configure(text='Dán liên kết để gợi ý tên tệp và thư mục lưu.' if self.lang=='vi'
+                                  else 'Paste a link to suggest a filename and folder.')
+                return
+            name = path.name
+            if len(name)>45:
+                name = name[:28]+'…'+name[-14:]
+            preview.configure(text=f"{self.t(category_for(path.name))}   ·   {name}   ·   {path.parent.name[:22]}")
+        vals['destination'].trace_add('write', describe)
         vals['url'].trace_add('write', suggest)
         suggest()
         def submit(start):
@@ -1478,8 +1526,12 @@ class App:
                 self.selected=id; w.destroy(); self.clear_filters(); self.tree.see(id)
                 if start: self.open_monitor(id)
             except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
-        buttons=ttk.Frame(f); buttons.grid(row=14,column=0,columnspan=2,sticky='e',pady=12)
+        f.rowconfigure(14,weight=1)
+        buttons=ttk.Frame(f)
+        buttons.grid(row=15,column=0,columnspan=2,sticky='e',pady=(5,0))
         ttk.Button(buttons,text=self.t('in_browser' if capture else 'cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
+        w.bind('<Escape>',lambda _: w.destroy())
+        return w
     def batch_dialog(self, browser_urls=None):
         if self.closing:return
         w=self.dialog(self.t('batch'),740,600); w.minsize(650,570); f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)
