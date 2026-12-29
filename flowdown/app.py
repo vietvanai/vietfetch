@@ -369,7 +369,7 @@ class App:
         s.configure('Vertical.TScrollbar',background=c['side'],troughcolor=c['panel'],bordercolor=c['line'],arrowcolor=c['muted'],lightcolor=c['side'],darkcolor=c['side']); s.configure('Horizontal.TScrollbar',background=c['side'],troughcolor=c['panel'],bordercolor=c['line'],arrowcolor=c['muted'],lightcolor=c['side'],darkcolor=c['side'])
         s.configure('Horizontal.TProgressbar',background=c['primary'],troughcolor=c['line'],bordercolor=c['line'],lightcolor=c['primary'],darkcolor=c['primary'])
         base=ttk.Frame(self.root); base.pack(fill='both',expand=True)
-        side=ttk.Frame(base,style='Side.TFrame',width=198,padding=(12,12)); side.pack(side='left',fill='y'); side.pack_propagate(False)
+        side=ttk.Frame(base,style='Side.TFrame',width=198,padding=(14,12)); side.pack(side='left',fill='y'); side.pack_propagate(False)
         self.brand_image=tk.PhotoImage(master=self.root,file=str(ASSETS/f'lockup-{self.theme}.png'))
         self.brand_label=ttk.Label(side,text='VietFetch',image=self.brand_image,style='Side.TLabel',compound='none')
         self.brand_label.pack(anchor='w',pady=(0,3))
