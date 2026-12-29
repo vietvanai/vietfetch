@@ -156,6 +156,9 @@ Xem [quy trình đóng gói trên GitHub](docs/GITHUB_RELEASE_SETUP.md) và [dan
 
 ## Giao diện 0.9.0
 
+- Mặc định, bảng tự chọn số cột theo chiều rộng cửa sổ. Bấm **Đủ cột** để cuộn ngang xem cả 13 cột, hoặc **Vừa cửa sổ** để quay lại. Bấm **Chi tiết** để ẩn hoặc hiện bảng bên phải.
+- Thanh dưới tính tốc độ và tiến độ theo các tệp đang hiển thị. Khi chọn nhiều dòng, bảng bên phải tính riêng tổng số byte của các dòng đã chọn. Nếu còn tệp chưa biết kích thước, VietFetch chỉ hiện dung lượng đã tải.
+
 - Nhấn Ctrl+F (⌘F trên macOS) để tìm tên tệp. Nhấn Esc trong ô tìm kiếm để xóa các bộ lọc.
 - Nhấp tiêu đề cột để sắp tăng, giảm rồi trở về thứ tự ban đầu. Giá trị chưa biết luôn ở cuối. Nút **Chi tiết** giúp mở rộng bảng trên màn hình nhỏ.
 - Nhấp phải một dòng để xem thao tác khả dụng. Khi bảng có tiêu điểm, phím cách tạm dừng hoặc tiếp tục, Delete yêu cầu xác nhận xóa. Nhấp đúp lượt đã tải xong để mở thư mục chứa tệp.

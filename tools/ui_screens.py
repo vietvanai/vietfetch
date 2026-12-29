@@ -61,11 +61,18 @@ def main():
                     library.progress[key] = dict(speed=mb*16384, segments=tuple((total*n//800,total//8) for n in fractions))
             app.selected = key
             app.refresh()
+            root.update()
+            app.refresh()
             take(root,'Manager')
+            app.toggle_details()
+            take(root,'List')
+            app.toggle_details()
             app.toggle_theme()
             app.tree.selection_set(*app.tree.get_children()[:2])
             take(root,'Selection')
-            root.geometry('1000x650+20+45')
+            if width > 1020:
+                root.geometry('1000x650+20+45')
+            root.update()
             app.set_filter('active')
             take(root,'Compact')
             if sys.platform == 'darwin':

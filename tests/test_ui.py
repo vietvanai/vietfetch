@@ -295,6 +295,13 @@ class TestDesktop(unittest.TestCase):
         self.assertIn('Unknown total size',self.app.totals['text'])
         self.assertEqual(float(self.app.total_bar['value']),0)
         self.assertFalse(self.app.hscroll.winfo_manager())
+        for width in (1000,1240,1000):
+            self.root.geometry(f'{width}x650')
+            self.root.update()
+            last = tree['displaycolumns'][-1]
+            x, _, w, _ = tree.bbox(keys[1], last)
+            self.assertLessEqual(x+w, tree.winfo_width())
+            self.assertIn('speed',tree['displaycolumns'])
 
     def test_compact_layout_detail_and_navigation(self):
         self.root.geometry('1000x650');self.root.update()

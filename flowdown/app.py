@@ -402,7 +402,7 @@ class App:
         build_toolbar(self, main)
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
         table=ttk.Frame(body); table.pack(side='left',fill='both',expand=True)
-        searchbar=ttk.Frame(table); searchbar.pack(fill='x',pady=(0,10)); ttk.Label(searchbar,text=self.t('search'),style='Muted.TLabel').pack(side='left',padx=(0,10)); entry=ttk.Entry(searchbar,textvariable=self.search); entry.pack(side='left',fill='x',expand=True); entry.bind('<KeyRelease>',lambda e:self.refresh())
+        searchbar=ttk.Frame(table); searchbar.pack(fill='x',pady=(0,10)); ttk.Label(searchbar,text=self.t('search'),style='Muted.TLabel').pack(side='left',padx=(0,10)); entry=ttk.Entry(searchbar,textvariable=self.search,width=6); entry.pack(side='left',fill='x',expand=True); entry.bind('<KeyRelease>',lambda e:self.refresh())
         ttk.Button(searchbar, text=self.t('reset'), command=self.clear_filters).pack(side='right', padx=(6, 0))
         entry.bind('<Escape>', lambda event: self.clear_filters())
         self.root.bind('<Control-f>', lambda event: entry.focus_set())
@@ -411,7 +411,7 @@ class App:
         ttk.Button(top, text=self.t('panel'), command=self.toggle_details).pack(side='right', padx=6)
         groups=ttk.Frame(table); groups.pack(fill='x',pady=(0,8))
         ttk.Label(groups,text=self.t('queue_name').split(' (')[0],style='Muted.TLabel').pack(side='left',padx=(0,10))
-        self.group_combo=ttk.Combobox(groups,state='readonly',width=20); self.group_combo.pack(side='left',fill='x',expand=True); self.group_combo.bind('<<ComboboxSelected>>',self.select_group)
+        self.group_combo=ttk.Combobox(groups,state='readonly',width=7); self.group_combo.pack(side='left',fill='x',expand=True); self.group_combo.bind('<<ComboboxSelected>>',self.select_group)
         self.group_action_button=ttk.Button(groups,text=self.t('group_action'),command=self.group_action_dialog); self.group_action_button.pack(side='right',padx=(6,0))
         self.layout_button = ttk.Button(groups, command=self.toggle_columns, width=12)
         self.layout_button.pack(side='right',padx=(6,0))
@@ -502,10 +502,19 @@ class App:
             return
         self.layout_button.configure(text=self.t('fit_table' if self.full_table else 'full_table'))
         columns = self.column_order
-        if not self.full_table:
+        width_px = self.tree.winfo_width()
+        if self.full_table:
+            self.tree.column('file', stretch=True, width=210)
+        else:
             # Reserve room for the filename. Always expose the primary status or
             # schedule, then show only complete columns in priority order.
-            remaining = self.tree.winfo_width() - 150
+            # Tk 8.6 can leave the initial 210 px width in place when the
+            # displaycolumns set changes after mapping (notably on Aqua).
+            compact = width_px < 560
+            for name, narrow, normal in [('status',114,138), ('progress',138,150), ('speed',94,104)]:
+                self.tree.column(name, width=narrow if compact else normal)
+            reserve = 115 if compact else 150
+            remaining = width_px - reserve - 4
             chosen = ['file']
             for name in columns[1:]:
                 width = self.tree.column(name, 'width')
@@ -514,6 +523,7 @@ class App:
                 chosen.append(name)
                 remaining -= width
             columns = tuple(chosen)
+            self.tree.column('file', stretch=False, width=max(115, reserve+remaining))
         if self.full_table and not self.hscroll.winfo_manager():
             self.hscroll.pack(side='bottom',fill='x',before=self.tree)
         elif not self.full_table and self.hscroll.winfo_manager():
@@ -694,11 +704,11 @@ class App:
             for key in columns:
                 self.tree.heading(key, text=self.t(key))
         visible = sorted_downloads(visible, self.sort_column, self.descending, self.status) if self.sort_column else default_order(visible, self.filter)
-        speed = sum(r.get('speed', 0) for r in rows if r['state'] == 'downloading')
+        speed = sum(r.get('speed', 0) for r in visible if r['state'] == 'downloading')
         count = f"{len(visible)}/{len(rows)} {self.t('files')}"
         limit = human(cap)+'/s' if cap else self.t('unlimited')
         if self.root.winfo_width() < 1200:
-            self.footer.config(text=f"{count}  ·  {self.t('speed')}: {human(speed)}/s  ·  {self.t('cap')}: {limit}")
+            self.footer.config(text=f"{count}  ·  {human(speed)}/s  ·  {self.t('cap')}: {limit}")
         else:
             self.footer.config(text=f"{self.t('overview')} {count}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {limit}")
         caption, percentage = transfer_summary(visible, self.t)
@@ -808,10 +818,15 @@ class App:
         window = (f"\n\n{self.t('schedule_window')}\n{format_time(r['scheduled_at'])}\n→ {format_time(r['stop_at']) or '—'}" if r['scheduled_at'] is not None else '')
         if r['repeat_days']:
             window += f"\n{self.t('repeat')}: {self.t(repeat_key(r['repeat_days']))}"
-        queue=f"\n\n{self.t('queue_name')}\n{r['queue_name'] or self.t('ungrouped')}\n{self.t('priority')}: {self.t({-1:'low',0:'normal',1:'high'}[r['priority']])}"
+        queue=f"\n\n{self.t('group_col')}\n{r['queue_name'] or self.t('ungrouped')}\n{self.t('priority')}: {self.t({-1:'low',0:'normal',1:'high'}[r['priority']])}"
         queue += f"\n{self.t('cap')}: " + (human(r['speed_limit'])+'/s' if r['speed_limit'] else self.t('unlimited'))
         retry=f"\n\n{self.t('retries')}: {r['retry_count']}" + (f"\n{self.t('retry_next')}\n{format_time(r['retry_at'])}" if r['retry_at'] is not None else '')
-        self.set_detail(f"{self.t('status')}\n{self.status(st)}\n\n{self.t('category')}: {self.t(category_for(r['name']))}{window}{queue}{retry}\n\n{self.t('progress')}\n{human(n)} / {human(total)}\n\n{self.t('destination')}\n{r['target']}\n\n{self.t('source')}\n{r['origin']}\n\n{self.t('mode')}\n{self.t(r['mode']) if r['mode'] else '—'} · {r['connections']}\n\n{self.t('verify')}\n{verify}\n\n{self.t('reason')}\n{diagnostic(r['error'], self.lang)}\n\n{self.t('hash')}\n{r['actual_hash'] or '—'}")
+        live = ''
+        if st == 'downloading' and r.get('speed'):
+            live = f"\n{self.t('speed')}: {human(r['speed'])}/s"
+            if total is not None:
+                live += f"\n{self.t('eta')}: {eta(max(0,total-n)/r['speed'])}"
+        self.set_detail(f"{self.t('status')}\n{self.status(st)}{live}\n\n{self.t('category')}: {self.t(category_for(r['name']))}{window}{queue}{retry}\n\n{self.t('progress')}\n{human(n)} / {human(total)}\n\n{self.t('destination')}\n{r['target']}\n\n{self.t('source')}\n{r['origin']}\n\n{self.t('mode')}\n{self.t(r['mode']) if r['mode'] else '—'} · {r['connections']}\n\n{self.t('verify')}\n{verify}\n\n{self.t('reason')}\n{diagnostic(r['error'], self.lang)}\n\n{self.t('hash')}\n{r['actual_hash'] or '—'}")
     def set_detail(self,text):
         previous=self.detail.get('1.0','end-1c')
         if previous==text:return
