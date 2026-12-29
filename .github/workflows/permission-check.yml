@@ -28,3 +28,56 @@ jobs:
           python -m playwright install --no-shell chromium
       - name: Test the unmodified extension with native permission prompts
         run: xvfb-run -a bash -c 'openbox & python -u tools/permission_check.py'
+
+  youtube:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Install test dependencies
+        run: |
+          python -m pip install playwright==1.60.0 "yt-dlp[default]"
+          python -m playwright install --no-shell chromium
+      - name: Check player injection on a live YouTube page without media playback
+        shell: python
+        run: |
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import tempfile
+          extension = str(Path('browser/chromium').resolve())
+          with tempfile.TemporaryDirectory() as profile, sync_playwright() as pw:
+              context = pw.chromium.launch_persistent_context(profile,channel='chromium',
+                  headless=True, chromium_sandbox=True, args=['--disable-extensions-except='+extension,
+                  '--load-extension='+extension,'--autoplay-policy=user-gesture-required'])
+              try:
+                  page=context.new_page()
+                  page.route('**/*',lambda r:r.abort() if r.request.resource_type=='media' or
+                             'googlevideo.com' in r.request.url else r.continue_())
+                  response=page.goto('https://www.youtube.com/watch?v=jNQXAC9IVRw',wait_until='domcontentloaded')
+                  print('HTTP',response.status, 'title',page.title(),flush=True)
+                  host=page.locator('div[style*="2147483646"][style*="pointer-events"]').first
+                  host.wait_for(state='visible',timeout=30000)
+                  host.screenshot(path='YouTube-Windows.png')
+                  before=host.bounding_box()
+                  host.click()
+                  page.wait_for_function("w=>[...document.querySelectorAll('div')].some(el=>el.style.zIndex==='2147483646' && el.offsetWidth > w+30)", arg=before['width'])
+                  print('PASS: live player overlay and disconnected-app prompt')
+              finally:
+                  context.close()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: YouTube-Windows
+          path: YouTube-Windows.png
+          if-no-files-found: warn
+      - name: Check public combined MP4 availability without downloading media
+        if: always()
+        run: python -m yt_dlp --simulate --no-playlist --retries 1 --extractor-retries 1 -f "best[ext=mp4][protocol=https][vcodec!=none][acodec!=none]" --print "%(format_id)s %(ext)s" "https://www.youtube.com/watch?v=jNQXAC9IVRw"
