@@ -119,7 +119,7 @@ class TransferWindow(tk.Toplevel):
         if not self.parts:
             canvas.create_text(w/2, h/2, text=self.fallback, fill=colors['muted'])
             return
-        columns = 2 if len(self.parts) > 8 else 1
+        columns = 4 if len(self.parts) > 16 else 2 if len(self.parts) > 8 else 1
         rows = (len(self.parts) + columns - 1) // columns
         step = min(34, h / rows)
         for i, (done, size) in enumerate(self.parts):

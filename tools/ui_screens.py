@@ -1,0 +1,73 @@
+"""Repeatable screenshots of the desktop using isolated synthetic downloads."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import tkinter as tk
+from tkinter import ttk
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from flowdown.app import App
+from flowdown.engine import Engine
+from flowdown.rule_editor import open_rules
+
+
+def take(window, name):
+    window.lift()
+    window.update()
+    time.sleep(.25)
+    window.update()
+    rect = (window.winfo_rootx(),window.winfo_rooty(),window.winfo_width(),window.winfo_height())
+    subprocess.run(['scrot','-a',','.join(map(str,rect)),f'screens/VietFetch-{name}.png'],check=True)
+
+
+def main():
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        raise SystemExit('Use a dedicated CI display.')
+    Path('screens').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder, patch.object(Engine,'_dispatch'):
+        os.environ['HOME'] = folder
+        library = Engine(Path(folder)/'library')
+        root = tk.Tk()
+        try:
+            app = App(root, library, 'vi', 'light')
+            root.geometry('1480x850+20+20')
+            library.save_folder_rules([['docs.example.org','pdf, docx','Công việc'],
+                                       ['','zip, tar.gz, 7z','Bản sao lưu'],
+                                       ['media.example.org','','Khóa học']])
+            for name,status,mb,pct in [('Ghi âm.wav','completed',90,100),('Ảnh dự án.zip','scheduled',645,0),
+                ('Bộ cài.dmg','paused',800,35),('Giáo trình.pdf','completed',14,100),
+                ('Tư liệu.zip','queued',258,0),('Bài giảng.mp4','downloading',720,42),
+                ('Thiết kế.zip','downloading',512,68)]:
+                target = Path(folder)/name
+                url = 'https://media.example.org/'+str(mb)+'.zip'
+                key = library.add(url,target,start=False,balance=True)
+                total = mb*1024**2
+                library._set(key,state=status,mode='ranged',total=total,downloaded=total*pct//100,
+                    scheduled_at=time.time()+86400 if status=='scheduled' else None,queue_name='Học tập')
+                if status=='downloading':
+                    fractions = [100,100,70,40,90,72,72,0] if mb==512 else [100,100,66,70,0,0,0,0]
+                    library.progress[key] = dict(speed=mb*16384, segments=tuple((total*n//800,total//8) for n in fractions))
+            app.selected = key
+            app.refresh()
+            take(root,'Downloads')
+            win=open_rules(app)
+            take(win,'Rules')
+            win.destroy()
+            app.add_dialog(initial_url=url)
+            win=next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+            take(win,'Duplicate')
+            win.destroy()
+            app.open_monitor(key)
+            take(app.monitors[key],'Segments')
+        finally:
+            library.close()
+            root.destroy()
+
+
+if __name__=='__main__':
+    main()

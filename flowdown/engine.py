@@ -156,6 +156,17 @@ def open_http(url, headers=None):
     return r
 
 
+def source_key(url):
+    # Keep query order and case, which can be meaningful for signed URLs.
+    parts = urllib.parse.urlsplit(validate_url(url))
+    host = parts.hostname.lower()
+    if ':' in host:
+        host = '[' + host + ']'
+    if parts.port is not None and parts.port != (443 if parts.scheme == 'https' else 80):
+        host += ':' + str(parts.port)
+    return resource_key(parts._replace(netloc=host, path=parts.path or '/').geturl())
+
+
 def resource_key(url):
     return hashlib.sha256(url.encode('utf-8')).hexdigest()
 
@@ -250,6 +261,15 @@ def split_ranges(total: int, count: int):
     return [(total*i//n, total*(i+1)//n-1) for i in range(n)]
 
 
+def planned_ranges(total, connections, balance=False):
+    # Let faster workers claim a second block without adding connections.
+    # Keep small files cheap and never repartition an existing checkpoint.
+    blocks = min(connections, max(1, total // (48 * 1024)))
+    if balance and connections > 1 and total >= connections * 4 * 1024 * 1024:
+        blocks *= 2
+    return split_ranges(total, blocks)
+
+
 class Limiter:
     """Shared payload pacing, cancellable and dynamically configurable.
 
@@ -311,8 +331,10 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
+        for col, spec in (('balance','INTEGER NOT NULL DEFAULT 0'),('source_digest','TEXT'),('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
+        self.db.execute('CREATE INDEX IF NOT EXISTS source_index ON downloads(source_digest)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)')
         self.db.execute("INSERT OR IGNORE INTO settings VALUES ('global_limit', 0), ('max_retries', 2)")
         self._recover_publications()
@@ -528,7 +550,7 @@ class Engine:
                         result['needs_review'] += 1
                     elif state == 'paused' and id not in self.workers:
                         self.retry_deadlines.pop(id,None)
-                        self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+                        self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
                         result['changed'] += 1
                     else:
                         result['skipped'] += 1
@@ -536,7 +558,28 @@ class Engine:
             if action == 'resume': self._dispatch()
             return result
 
-    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True):
+    def folder_rules(self):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM preferences WHERE key='folders'").fetchone()
+            return json.loads(row[0]) if row else []
+
+    def save_folder_rules(self, rules):
+        from .filing import normalize
+        value = json.dumps([normalize(*rule) for rule in rules])
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO preferences VALUES ('folders',?)", (value,))
+
+    def duplicate(self, url):
+        key = source_key(url)
+        with self.lock:
+            row = self.db.execute('''SELECT id,name,state FROM downloads
+                WHERE source_digest=? OR (source_digest IS NULL AND
+                    (resource_key=? OR vault_digest=?))
+                ORDER BY state='completed', created DESC LIMIT 1''',
+                (key, resource_key(validate_url(url)), resource_key(validate_url(url)))).fetchone()
+            return dict(row) if row else None
+
+    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True, *, balance=False):
         url = validate_url(url)
         if not 1 <= int(connections) <= 16: raise DownloadError('Connections must be between 1 and 16.')
         if not 0 <= int(speed_limit) <= 2**40: raise DownloadError('Speed limit must be between 0 and 1 TiB/s.')
@@ -552,7 +595,7 @@ class Engine:
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
             try:
-                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now))
+                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,source_digest,balance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now,source_key(url),int(balance)))
                 self.db.commit()
             except sqlite3.IntegrityError:
                 self.db.rollback(); raise DownloadError('Destination reserved by another download.') from None
@@ -589,11 +632,11 @@ class Engine:
                 validate_window(when, end, now)
                 url = validate_url(new_url) if new_url is not None else self.urls.get(key)
                 if not url: raise DownloadError('Re-enter the source URL before scheduling.')
-                updates.append((when, end, public_url(url), now, repeat_days,
+                updates.append((when, end, public_url(url), source_key(url), now, repeat_days,
                                 (row['repeat_name'] or row['name']) if repeat_days else None, key))
             with self.db:
                 self.db.executemany("""UPDATE downloads SET state='scheduled',scheduled_at=?,
-                    stop_at=?,origin=?,updated=?,repeat_days=?,repeat_name=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
+                    stop_at=?,origin=?,source_digest=?,updated=?,repeat_days=?,repeat_name=?,error=NULL,retry_count=0,retry_at=NULL WHERE id=?""", updates)
             if new_url is not None:
                 if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
                     self._set(keys[0], vault_digest=None)
@@ -655,11 +698,11 @@ class Engine:
         with self.db:
             self.db.execute("""INSERT INTO downloads
                 (id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,
-                 priority,queue_name,scheduled_at,stop_at,repeat_days,repeat_name)
-                VALUES(?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?,?,?)""",
+                 priority,queue_name,scheduled_at,stop_at,repeat_days,repeat_name,source_digest,balance)
+                VALUES(?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (key,name,public_url(url),str(target),row['connections'],row['expected_hash'],
                  row['speed_limit'],now,now,row['priority'],row['queue_name'],start,end,
-                 row['repeat_days'],original.name))
+                 row['repeat_days'],original.name,source_key(url),row['balance']))
         self.urls[key] = url
 
     def _schedule_loop(self):
@@ -742,7 +785,7 @@ class Engine:
             if id not in self.urls:
                 self._set(id,state='needs_link',error='Re-enter the source URL.'); return
             self.retry_deadlines.pop(id,None)
-            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
             self._dispatch()
 
     def startup_options(self):
@@ -917,7 +960,7 @@ class Engine:
                 raise DownloadError('Remote identity changed or cannot be verified. Original partials preserved; use original link or create a new task.')
             ranges = json.loads(row['ranges'])
         elif mode == 'ranged':
-            ranges = split_ranges(info.total, row['connections'])
+            ranges = planned_ranges(info.total, row['connections'], row['balance'])
         else: ranges = []
         if stop.is_set(): raise Paused()
         self._set(id,state='downloading',total=info.total,etag=info.etag,resource_key=info.identity,mode=mode,ranges=json.dumps(ranges),error=None,downloaded=0,publish_hash=None,publish_size=None)

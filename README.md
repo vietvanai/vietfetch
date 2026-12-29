@@ -219,3 +219,10 @@ Mở tiện ích trên trang có tệp, giữ Ctrl/⌘ hoặc Shift để chọn
 Bật **Trình duyệt → Bật tiếp nhận** trong VietFetch. Mở tiện ích và chọn **Tự động bắt lượt tải** để cấp quyền quản lý tải xuống. Chọn **Tải ngay**, **Tải sau** hoặc **Dùng trình duyệt** trong vòng 90 giây. Tiện ích chỉ yêu cầu hủy lượt tải gốc khi VietFetch xác nhận đã thêm thành công. Nếu từ chối hoặc mất kết nối, tiện ích yêu cầu trình duyệt tiếp tục.
 
 Xem [hướng dẫn và giới hạn](docs/BROWSER_SETUP.md). Tiện ích và chương trình kết nối phải cùng hỗ trợ giao thức mới.
+
+## Quy tắc lưu, liên kết trùng và cân bằng phân đoạn
+
+- Mở **Quy tắc thư mục**, nhập tên miền hoặc danh sách đuôi tệp cùng tên thư mục con. Nếu nhập cả hai, tệp phải thỏa cả hai điều kiện. Tên miền bao gồm các miền con. Sắp xếp bằng **Lên** và **Xuống** rồi lưu. Quy tắc đầu tiên khớp sẽ được áp dụng cho đường dẫn tự động và tải hàng loạt có bật phân loại. Đường dẫn tự chọn và tệp đã lưu không thay đổi.
+- Khi thêm một liên kết đã có, chọn **Vẫn tạo thêm một bản tải** để xác nhận. Danh sách hàng loạt mặc định bỏ qua liên kết có trong thư viện. VietFetch so sánh dấu vân tay SHA-256 của URL, chuẩn hóa tên máy chủ, cổng mặc định và bỏ phần sau dấu #. Thay đổi truy vấn được coi là liên kết khác. Một số bản ghi cũ chưa có dấu vân tay chỉ có thể đối chiếu nếu từng dò nguồn hoặc lưu URL.
+- Khi tải tệp lớn và tốc độ các kết nối không đều, thử bật **Cân bằng phân đoạn**. Máy chủ phải hỗ trợ tải theo khoảng với ETag mạnh. Khi mỗi kết nối dự kiến tải ít nhất 4 MiB, VietFetch chia đôi các phần để luồng rảnh có thể nhận phần tiếp theo. Giới hạn kết nối không đổi. Có thêm yêu cầu HTTP nên tùy chọn này mặc định tắt. Lượt tải đang dở giữ sơ đồ cũ.
+- Trong bảng quản lý, tìm theo tên tệp, máy chủ, nhóm hoặc thư mục. Cuộn ngang để xem số byte đã tải, thư mục lưu và ngày thêm. Bấm tiêu đề để sắp xếp.

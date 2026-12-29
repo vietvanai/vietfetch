@@ -277,3 +277,30 @@ class TestDesktop(unittest.TestCase):
                     self.assertGreater(x.winfo_height(), 15)
                 self.assertLessEqual(x.winfo_rootx()+x.winfo_width(),self.root.winfo_rootx()+self.root.winfo_width())
                 self.assertLessEqual(x.winfo_rooty()+x.winfo_height(),self.root.winfo_rooty()+self.root.winfo_height())
+
+    def test_rules_and_duplicate_consent(self):
+        from flowdown.rule_editor import open_rules
+        w = open_rules(self.app)
+        entries = [x for x in descendants(w) if type(x) is ttk.Entry]
+        entries[1].insert(0,'zip')
+        entries[2].insert(0,'Work')
+        next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')=='Save').invoke()
+        url = self.base+'/a.zip'
+        self.engine.add(url, self.folder/'one.zip', start=False)
+        self.app.add_dialog(initial_url=url)
+        self.root.update()
+        w = next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
+        entries = [x for x in descendants(w) if type(x) is ttk.Entry]
+        self.assertEqual(Path(entries[1].get()).parent.name,'Work')
+        entries[1].delete(0,'end')
+        entries[1].insert(0,str(self.folder/'copy.zip'))
+        button = next(x for x in descendants(w) if isinstance(x,ttk.Button) and x.cget('text')==self.app.t('queue'))
+        button.invoke()
+        self.assertEqual(len(self.engine.list()),1)
+        for x in descendants(w):
+            if isinstance(x,ttk.Checkbutton):
+                x.invoke()
+        button.invoke()
+        self.assertEqual(len(self.engine.list()),2)
+        self.assertTrue(next(r for r in self.engine.list() if r['name']=='copy.zip')['balance'])
+        self.assertFalse(self.server.requested)

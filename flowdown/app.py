@@ -23,6 +23,7 @@ from .tray import Tray
 from .updates import check_release
 from .engine import Engine, DownloadError, suggested_name, validate_url, ACTIVE
 from .batch import available_path, category_dir, preview_batch
+from .rule_editor import open_rules
 from .schedule import parse_time, format_time, suggested_start
 from datetime import datetime
 
@@ -218,6 +219,12 @@ def default_order(rows, view):
 def sort_value(row, column, translate):
     total, done = row['total'], row['downloaded']
     speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
+    if column == 'received':
+        return done
+    if column == 'created_on':
+        return row['created']
+    if column == 'saved_in':
+        return Path(row['target']).parent.name.casefold()
     if column == 'priority':
         return row['priority']
     if column == 'scheduled_at':
@@ -253,6 +260,16 @@ def sorted_downloads(rows, column, descending, translate):
             known.append((value, row))
     known.sort(key=lambda pair: pair[0], reverse=descending)
     return [row for _, row in known] + missing
+
+
+WORDS['vi'].update(rules='Quy tắc thư mục', received='Đã tải', saved_in='Thư mục', created_on='Ngày thêm',
+    balance='Cân bằng phân đoạn cho tệp lớn khi tốc độ các kết nối không đều',
+    duplicate='Liên kết đã có trong danh sách', allow_copy='Vẫn tạo thêm một bản tải',
+    skip_dupes='Bỏ qua liên kết đã có trong danh sách', skipped_urls='Đã bỏ qua {n} liên kết có sẵn')
+WORDS['en'].update(rules='Folder rules', received='Received', saved_in='Folder', created_on='Date added',
+    balance='Balance large file segments when connections have uneven speeds',
+    duplicate='This link is already in your list', allow_copy='Download another copy',
+    skip_dupes='Skip links already in the list', skipped_urls='Skipped {n} existing links')
 
 
 class App:
@@ -362,6 +379,7 @@ class App:
         self.power_button = ttk.Button(summary_row, text=self.t('disarm' if self.finish_plan else 'power'),
                                        command=self.toggle_shutdown,style='Nav.TButton')
         self.power_button.pack(side='right')
+        ttk.Button(summary_row,text=self.t('rules'),command=lambda:open_rules(self),style='Nav.TButton').pack(side='right',padx=6)
         self.summary=ttk.Label(summary_row,text='',style='Muted.TLabel'); self.summary.pack(side='left')
         build_toolbar(self, main)
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
@@ -381,9 +399,12 @@ class App:
         self.category_combo=ttk.Combobox(searchbar,state='readonly',width=15,values=[self.t('all_types')]+[self.t(k) for k in CATEGORIES]); self.category_combo.pack(side='right',padx=(6,0)); self.category_combo.current(self.category_values.index(self.category_filter)); self.category_combo.bind('<<ComboboxSelected>>',self.select_category)
 
         frame=ttk.Frame(table,style='Panel.TFrame'); self.table_frame=frame; frame.pack(fill='both',expand=True)
-        cols=('file','status','progress','size','speed','eta','priority','group_col','cap','scheduled_at'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='extended',height=7)
-        for name,width,minw in zip(cols,[180,125,93,108,90,75,115,120,120,210],[105,96,83,100,75,70,90,85,95,170]):
-            self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status','group_col') else 'e')
+        cols=('file','status','progress','size','speed','eta','priority','group_col','cap','scheduled_at','received','saved_in','created_on'); self.tree=ttk.Treeview(frame,columns=cols,show='headings',selectmode='extended',height=7)
+        for tag,color in [('downloading',c['primary']), ('paused',c['muted']), ('error',c['danger']),
+                          ('needs_link',c['danger']), ('completed','#26744A' if self.theme=='light' else '#89DDA7')]:
+            self.tree.tag_configure(tag,foreground=color)
+        for name,width,minw in zip(cols,[210,138,150,108,104,88,115,120,120,210,110,158,165],[115,105,138,94,88,75,90,85,95,170,90,100,145]):
+            self.tree.heading(name,text=self.heading(name),command=lambda col=name:self.sort_by(col)); self.tree.column(name,width=width,minwidth=minw,stretch=name=='file',anchor='w' if name in ('file','status','group_col','saved_in') else 'e')
         scroll=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); hscroll=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview); self.tree.configure(xscrollcommand=hscroll.set); hscroll.pack(side='bottom',fill='x'); self.tree.pack(side='left',fill='both',expand=True)
         self.tree.bind('<Button-3>', self.context_menu)
         if sys.platform == 'darwin':
@@ -571,7 +592,7 @@ class App:
             messagebox.showwarning('VietFetch', message, parent=self.root)
     def matches(self,r,search):
         st=r['state']; f=self.filter
-        return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and search in r['name'].casefold()
+        return self.state_matches(f,st) and (self.queue_filter is None or self.queue_filter==r['queue_name']) and (self.category_filter is None or self.category_filter==category_for(r['name'])) and any(search in value.casefold() for value in (r['name'],r['queue_name'],r['origin'],str(Path(r['target']).parent)))
     def refresh(self):
         rows=self.engine.list(); self.current={r['id']:r for r in rows}
         self.group_values=[None,'']+sorted({r['queue_name'] for r in rows if r['queue_name']},key=str.casefold)
@@ -596,7 +617,10 @@ class App:
             elif self.filter == 'scheduled':
                 columns = ('file','scheduled_at','priority','group_col','cap','progress','size','status','speed','eta')
             else:
-                columns = self.tree['columns']
+                columns = ('file','status','progress','size','speed','eta','received','saved_in',
+                           'created_on','priority','group_col','cap','scheduled_at')
+            if self.filter in ('queued','scheduled'):
+                columns += ('received','saved_in','created_on')
             self.tree.configure(displaycolumns=columns)
             self.tree.xview_moveto(0)
             self.sort_column, self.descending = None, False
@@ -619,6 +643,9 @@ class App:
             n = row['downloaded']
             speed = row.get('speed', 0) if row['state'] == 'downloading' else 0
             pct = '100%' if row['state'] == 'completed' else f'{min(100, n * 100 / total):.1f}%' if total else '—'
+            if total or row['state'] == 'completed':
+                filled = 6 if row['state']=='completed' else min(6, n*6//total)
+                pct = '▰'*filled + '▱'*(6-filled) + '  ' + pct
             values = (
                 row['name'], self.status(row['state']), pct, human(total),
                 human(speed) + '/s' if speed else '—',
@@ -628,12 +655,14 @@ class App:
                 human(row['speed_limit'])+'/s' if row['speed_limit'] else self.t('unlimited'),
                 (self.t(repeat_key(row['repeat_days']))+' · ' if row['repeat_days'] else '') +
                 (format_time(row['scheduled_at']) or '—'),
+                human(n), Path(row['target']).parent.name,
+                datetime.fromtimestamp(row['created']).strftime('%d/%m/%Y %H:%M'),
             )
             displayed[download_id] = values
             if download_id not in self.rendered_rows:
-                self.tree.insert('', 'end', iid=download_id, values=values)
+                self.tree.insert('', 'end', iid=download_id, values=values, tags=(row["state"],))
             elif self.rendered_rows[download_id] != values:
-                self.tree.item(download_id, values=values)
+                self.tree.item(download_id, values=values, tags=(row["state"],))
         if existing != order and self.tree.get_children() != order:
             self.tree.set_children('', *order)
         self.rendered_rows = displayed
@@ -1187,7 +1216,7 @@ class App:
         win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
     def add_dialog(self,initial_url=None,capture=None):
         if self.closing:return
-        w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),670,570); w.minsize(630,560); f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
+        w=self.dialog(self.t('browser_review') if initial_url else self.t('new'),680,630); w.minsize(650,610); f=ttk.Frame(w,padding=20); f.pack(fill='both',expand=True)
         vals={k:tk.StringVar(value=v) for k,v in [('url',initial_url or ''),('destination',''),('checksum',''),('connections','4'),('limit','0')]}
         for i,k in enumerate(vals):
             ttk.Label(f,text=self.t(k)).grid(row=i*2,column=0,columnspan=2,sticky='w',pady=(7,3)); ent=ttk.Entry(f,textvariable=vals[k]); ent.grid(row=i*2+1,column=0,sticky='ew',padx=(0,8));
@@ -1198,7 +1227,6 @@ class App:
                     def paste():
                         try:
                             vals['url'].set(validate_url(w.clipboard_get().strip()))
-                            error.configure(text='')
                         except (tk.TclError, DownloadError, ValueError):
                             error.configure(text=self.t('bad_clipboard'))
                     ttk.Button(f,text=self.t('paste'),command=paste).grid(row=1,column=1)
@@ -1229,9 +1257,27 @@ class App:
             self_hint = ttk.Label(f,wraplength=590,style='Muted.TLabel')
             self_hint.grid(row=11,column=0,columnspan=2,sticky='w')
             error.configure(text='')
-            w.geometry('680x630')
+            w.geometry('680x660')
             countdown()
             if not capture.pending(): return
+        rules = self.engine.folder_rules()
+        balance = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f,text=self.t('balance'),variable=balance).grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
+        allow = tk.BooleanVar(value=False)
+        duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow)
+        def warn(*args):
+            allow.set(False)
+            duplicate.grid_remove()
+            error.configure(text=self.t('browser_confirm_hint') if initial_url and not capture else '')
+            try:
+                found = self.engine.duplicate(vals['url'].get())
+            except (DownloadError,ValueError):
+                return
+            if found:
+                error.configure(text=f"{self.t('duplicate')} · {found['name'][:44]} ({self.status(found['state'])})")
+                duplicate.grid(row=13,column=0,columnspan=2,sticky='w')
+        vals['url'].trace_add('write',warn)
+        warn()
         root = Path.home() / 'Downloads'
         reserved = {row['target'].casefold() for row in self.current.values()}
         automatic = [None]
@@ -1244,7 +1290,7 @@ class App:
                 if capture and capture.name:
                     from urllib.parse import quote
                     name = suggested_name('https://local/' + quote(capture.name, safe=''))
-                path = available_path(category_dir(root, name), name, reserved)
+                path = available_path(category_dir(root, name, url=url, rules=rules), name, reserved)
                 automatic[0] = str(path)
             except (DownloadError, ValueError, OSError):
                 automatic[0] = ''
@@ -1256,11 +1302,15 @@ class App:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
                 if not dest: raise DownloadError('Destination is required.')
                 connections, limit = int(vals['connections'].get()), int(vals['limit'].get())*1024
+                if not allow.get() and self.engine.duplicate(url):
+                    warn()
+                    return
                 if dest == automatic[0]:
                     root.mkdir(exist_ok=True)
-                    category_dir(root, Path(dest).name, create=True)
+                    if category_dir(root, Path(dest).name, create=True, url=url, rules=rules) != Path(dest).parent:
+                        raise DownloadError('Choose an existing destination folder.')
                 def add():
-                    return self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start)
+                    return self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start,balance=balance.get())
                 id = capture.commit(add) if capture else add()
                 if id is None:
                     w.destroy()
@@ -1268,7 +1318,7 @@ class App:
                 self.selected=id; w.destroy(); self.clear_filters(); self.tree.see(id)
                 if start: self.open_monitor(id)
             except (DownloadError,ValueError,OSError) as e: error.config(text=diagnostic(e, self.lang))
-        buttons=ttk.Frame(f); buttons.grid(row=12,column=0,columnspan=2,sticky='e',pady=12)
+        buttons=ttk.Frame(f); buttons.grid(row=14,column=0,columnspan=2,sticky='e',pady=12)
         ttk.Button(buttons,text=self.t('in_browser' if capture else 'cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
     def batch_dialog(self, browser_urls=None):
         if self.closing:return
@@ -1281,6 +1331,9 @@ class App:
             path=filedialog.askdirectory(parent=w)
             if path:folder.set(path)
         ttk.Button(row,text=self.t('browse'),command=pick).pack(side='right',padx=(7,0))
+        rules = self.engine.folder_rules()
+        skip = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f,text=self.t('skip_dupes'),variable=skip).pack(anchor='w')
         organize = tk.BooleanVar(value=True)
         ttk.Checkbutton(f, text=self.t('organize'), variable=organize).pack(anchor='w', pady=4)
         preview=tk.Listbox(f,height=10,bg=self.c['panel'],fg=self.c['text']); preview.pack(fill='both',expand=True); error=ttk.Label(f,text='',wraplength=680); error.pack(anchor='w',pady=5)
@@ -1288,19 +1341,30 @@ class App:
         def show():
             nonlocal snapshot,jobs
             try:
-                snapshot=(urls.get('1.0','end-1c'),folder.get(),organize.get())
-                jobs=preview_batch(*snapshot[:2],[r['target'] for r in self.engine.list()], organized=snapshot[2],literal=bool(browser_urls))
+                snapshot=(urls.get('1.0','end-1c'),folder.get(),organize.get(),skip.get())
+                skipped = set()
+                def already_added(url):
+                    if skip.get() and self.engine.duplicate(url):
+                        skipped.add(url)
+                        return True
+                    return False
+                jobs=preview_batch(*snapshot[:2],[r['target'] for r in self.engine.list()], organized=snapshot[2],literal=bool(browser_urls),rules=rules,skip=already_added)
                 preview.delete(0,'end')
                 for _,p in jobs:preview.insert('end',str(p.relative_to(Path(folder.get()).expanduser().resolve())))
-                error.config(text=f"{len(jobs)} {self.t('files')} · {folder.get()}"); confirm.configure(state='normal')
+                summary = self.t('skipped_urls').format(n=len(skipped)) if skipped else folder.get()
+                error.config(text=f"{len(jobs)} {self.t('files')} · {summary}")
+                confirm.configure(state='normal' if jobs else 'disabled')
             except (DownloadError,OSError,ValueError) as e: jobs=[]; preview.delete(0,'end'); error.config(text=diagnostic(e, self.lang)); confirm.configure(state='disabled')
         def submit():
-            if snapshot!=(urls.get('1.0','end-1c'),folder.get(),organize.get()): show(); error.config(text=self.t('updated'));return
+            if snapshot!=(urls.get('1.0','end-1c'),folder.get(),organize.get(),skip.get()): show(); error.config(text=self.t('updated'));return
+            if skip.get() and any(self.engine.duplicate(url) for url,p in jobs):
+                show()
+                return
             added=0
             try:
                 for url,p in jobs:
                     if organize.get():
-                        if category_dir(folder.get(), suggested_name(url), create=True) != p.parent:
+                        if category_dir(folder.get(), suggested_name(url), create=True, url=url, rules=rules) != p.parent:
                             raise DownloadError('Choose an existing destination folder.')
                     self.engine.add(url,p)
                     added+=1
