@@ -60,7 +60,7 @@ class TransferWindow(tk.Toplevel):
         self.hint.pack(side='bottom', fill='x', pady=(8, 0))
         self.graph = Graph(body, app, human)
         self.graph.pack(fill='x', pady=(0,10))
-        self.tabs = ttk.Notebook(body)
+        self.tabs = ttk.Notebook(body, style='Transfer.TNotebook')
         self.tabs.pack(fill='both', expand=True)
         self.chart = tk.Canvas(self.tabs, bg=app.c['panel'], highlightthickness=0, height=150)
         self.connections = tk.Canvas(self.tabs, bg=app.c['panel'], highlightthickness=0, height=150)

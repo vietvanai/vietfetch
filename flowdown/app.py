@@ -312,7 +312,7 @@ class App:
         self.rates = {}
         self.full_table = False
         self.show_details = True
-        self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__} RC1'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
+        self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__}'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
         self.poll_after = self.update_after = None
         self.update_queue = SimpleQueue()
         self.update_pending = False
@@ -391,6 +391,12 @@ class App:
         self.nav={}
         for key in ('all','active','queued','scheduled','paused','completed','attention'):
             b=ttk.Button(side,text=self.t(key),command=lambda k=key:self.set_filter(k)); b.pack(fill='x',pady=2); self.nav[key]=b
+        s.configure('Transfer.TNotebook', background=c['bg'], bordercolor=c['line'],
+                    lightcolor=c['line'], darkcolor=c['line'])
+        s.configure('Transfer.TNotebook.Tab', padding=(12,5), foreground=c['text'],
+                    background=c['side'], bordercolor=c['line'], lightcolor=c['line'], darkcolor=c['line'])
+        s.map('Transfer.TNotebook.Tab', background=[('selected',c['primary']),('active',c['selected'])],
+              foreground=[('selected',c['on']),('active',c['text'])])
         s.configure('Column.TCheckbutton', background=c['bg'], foreground=c['text'])
         s.map('Column.TCheckbutton', background=[('active',c['selected'])])
         ttk.Label(side,text=self.t('category').upper(),style='Side.TLabel',
@@ -408,7 +414,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"v{__version__} RC1 · {self.t('preview_version')}", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC1", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))

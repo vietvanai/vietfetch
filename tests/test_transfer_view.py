@@ -137,6 +137,24 @@ class TransferTests(unittest.TestCase):
                 app.refresh()
                 root.update()
                 self.assertEqual(len(app.buttons), 8)
+                from flowdown.dashboard import choose_columns
+                from tkinter import ttk
+                win = choose_columns(app)
+                root.update()
+                def walk(widget):
+                    for child in widget.winfo_children():
+                        yield child
+                        yield from walk(child)
+                controls = list(walk(win))
+                next(x for x in controls if isinstance(x,ttk.Checkbutton) and x['text']==app.t('progress')).invoke()
+                next(x for x in controls if isinstance(x,ttk.Button) and x['text'] in ('Áp dụng','Apply')).invoke()
+                root.update()
+                self.assertNotIn('progress', app.tree['displaycolumns'])
+                app.types['video'].invoke()
+                self.assertFalse(app.tree.get_children())
+                app.types['video'].invoke()
+                app.tree.selection_set(item)
+                root.update()
                 app.buttons['monitor'].invoke()
                 root.update()
                 self.assertIn(item, app.monitors)

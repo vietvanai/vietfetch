@@ -164,7 +164,7 @@ def choose_columns(app):
         win.destroy()
     actions = ttk.Frame(body)
     actions.pack(side='bottom', fill='x')
-    ttk.Button(actions, text=app.t('reset'), command=lambda: [v.set(True) for v in checks.values()]).pack(side='left')
+    ttk.Button(actions, text='Chọn tất cả' if vi else 'Select all', command=lambda: [v.set(True) for v in checks.values()]).pack(side='left')
     ttk.Button(actions, text='Áp dụng' if vi else 'Apply', style='Primary.TButton', command=apply).pack(side='right')
     ttk.Button(actions, text=app.t('close'), command=win.destroy).pack(side='right', padx=6)
     return win
