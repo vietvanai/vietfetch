@@ -121,6 +121,7 @@ if (toggle && chrome.permissions) {
   toggle.addEventListener('change', () => {
     toggle.disabled = true;
     if (toggle.checked) {
+      note.textContent = 'Đang chờ bạn cấp quyền quản lý tải xuống trong trình duyệt…';
       chrome.permissions.request(permission, granted => {
         const failed = chrome.runtime.lastError;
         display(!failed && Boolean(granted));

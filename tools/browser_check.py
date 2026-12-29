@@ -144,10 +144,18 @@ def first_permission(kind, server):
             if subprocess.run(['./mac_prompt',step,shot(label)]).returncode == 0:
                 return
         raise AssertionError('Expected VietFetch browser UI not found: '+step)
-    wait_for(lambda:'/result/new-profile' in server.results,'No fresh permission state',25)
+    try:
+        wait_for(lambda:'/result/new-profile' in server.results,'No fresh permission state',25)
+    except AssertionError:
+        shot('startup-error')
+        raise
     act('toggle','setup')
     act('allow','permission')
-    wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
+    try:
+        wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
+    except AssertionError:
+        shot('reload-error')
+        raise
     shot('enabled')
     server.granted.set()
     print('PASS first permission: initially off, approved, retained after reload')
