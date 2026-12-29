@@ -22,7 +22,11 @@ def take(window, name):
     time.sleep(.25)
     window.update()
     rect = (window.winfo_rootx(),window.winfo_rooty(),window.winfo_width(),window.winfo_height())
-    subprocess.run(['scrot','-a',','.join(map(str,rect)),f'screens/VietFetch-{name}.png'],check=True)
+    area = ','.join(map(str,rect))
+    if sys.platform == 'darwin':
+        subprocess.run(['screencapture','-x','-R'+area,f'screens/VietFetch-Mac-{name}.png'],check=True)
+    else:
+        subprocess.run(['scrot','-a',area,f'screens/VietFetch-{name}.png'],check=True)
 
 
 def main():
@@ -35,7 +39,9 @@ def main():
         root = tk.Tk()
         try:
             app = App(root, library, 'vi', 'light')
-            root.geometry('1480x850+20+20')
+            width = min(1480,root.winfo_screenwidth()-40)
+            height = min(850,root.winfo_screenheight()-110)
+            root.geometry(f'{width}x{height}+20+45')
             library.save_folder_rules([['docs.example.org','pdf, docx','Công việc'],
                                        ['','zip, tar.gz, 7z','Bản sao lưu'],
                                        ['media.example.org','','Khóa học']])
@@ -43,7 +49,8 @@ def main():
                 ('Bộ cài.dmg','paused',800,35),('Giáo trình.pdf','completed',14,100),
                 ('Tư liệu.zip','queued',258,0),('Bài giảng.mp4','downloading',720,42),
                 ('Thiết kế.zip','downloading',512,68)]:
-                target = Path(folder)/name
+                target = Path(folder)/'Downloads'/('Học tập' if mb in (512,720) else 'Dự án')/name
+                target.parent.mkdir(parents=True,exist_ok=True)
                 url = 'https://media.example.org/'+str(mb)+'.zip'
                 key = library.add(url,target,start=False,balance=True)
                 total = mb*1024**2
@@ -54,7 +61,14 @@ def main():
                     library.progress[key] = dict(speed=mb*16384, segments=tuple((total*n//800,total//8) for n in fractions))
             app.selected = key
             app.refresh()
-            take(root,'Downloads')
+            take(root,'Manager')
+            app.toggle_theme()
+            app.tree.selection_set(*app.tree.get_children()[:2])
+            take(root,'Selection')
+            if sys.platform == 'darwin':
+                return
+            app.toggle_theme()
+            app.tree.selection_set(key)
             win=open_rules(app)
             take(win,'Rules')
             win.destroy()

@@ -265,6 +265,32 @@ class TestDesktop(unittest.TestCase):
             self.assertEqual(self.app.tree.get_children(), order)
             self.assertEqual(self.app.tree.selection(), (first,))
 
+    def test_fit_table_and_selection_totals(self):
+        keys = []
+        for i in range(2):
+            key = self.engine.add(self.base+'/file', self.folder/f'{i}.zip', start=False)
+            self.engine._set(key, total=1024, downloaded=i*512)
+            keys.append(key)
+        self.app.refresh()
+        self.root.update()
+        tree = self.app.tree
+        tree.selection_set(*keys)
+        self.root.update()
+        self.assertAlmostEqual(float(self.app.bar['value']),25)
+        self.app.layout_button.invoke()
+        self.assertEqual(len(tree['displaycolumns']),13)
+        self.app.sort_by('saved_in')
+        self.app.layout_button.invoke()
+        self.root.update()
+        self.assertIsNone(self.app.sort_column)
+        self.assertEqual(set(tree.selection()),set(keys))
+        tree.selection_set(keys[1])
+        self.root.update()
+        self.assertEqual(self.app.summary['text'],self.app.summary_text)
+        self.app.search.set('1.zip')
+        self.app.refresh()
+        self.assertEqual(float(self.app.total_bar['value']),50)
+
     def test_compact_layout_detail_and_navigation(self):
         self.root.geometry('1000x650');self.root.update()
         for lang in ('en','vi'):

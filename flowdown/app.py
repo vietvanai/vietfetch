@@ -272,6 +272,23 @@ WORDS['en'].update(rules='Folder rules', received='Received', saved_in='Folder',
     skip_dupes='Skip links already in the list', skipped_urls='Skipped {n} existing links')
 
 
+WORDS['vi'].update(full_table='Đủ cột', fit_table='Vừa cửa sổ', overview='Đang hiển thị',
+                   unknown_total='Chưa rõ tổng dung lượng', search='Tìm kiếm')
+WORDS['en'].update(full_table='All columns', fit_table='Fit window', overview='In view',
+                   unknown_total='Unknown total size', search='Search')
+
+
+def transfer_summary(rows, translate):
+    received = sum(r['downloaded'] or 0 for r in rows)
+    total = sum(r['total'] or 0 for r in rows)
+    if not rows:
+        return '—', 0
+    if any(r['total'] is None for r in rows):
+        return f"{human(received)} · {translate('unknown_total')}", 0
+    pct = min(100, received * 100 / total) if total else 0
+    return f'{human(received)} / {human(total)}   ·   {pct:.1f}%', pct
+
+
 class App:
     def __init__(self,root,engine,lang='vi',theme='light'):
         self.root=root; self.engine=engine; self.lang=lang; self.theme=theme; self.filter='all'; self.closing=False
@@ -279,6 +296,7 @@ class App:
         self.power_window = None
         self.sort_column = None
         self.descending = False
+        self.full_table = False
         self.show_details = True
         self.bridge=None; self.search=tk.StringVar(); self.queue_filter=None; self.category_filter=None; self.current={}; self.selected=None; self.root.title(f'VietFetch {__version__}'); self.root.geometry('1240x760'); self.root.minsize(1000,650)
         self.poll_after = self.update_after = None
@@ -395,6 +413,8 @@ class App:
         ttk.Label(groups,text=self.t('queue_name').split(' (')[0],style='Muted.TLabel').pack(side='left',padx=(0,10))
         self.group_combo=ttk.Combobox(groups,state='readonly',width=20); self.group_combo.pack(side='left',fill='x',expand=True); self.group_combo.bind('<<ComboboxSelected>>',self.select_group)
         self.group_action_button=ttk.Button(groups,text=self.t('group_action'),command=self.group_action_dialog); self.group_action_button.pack(side='right',padx=(6,0))
+        self.layout_button = ttk.Button(groups, command=self.toggle_columns, width=12)
+        self.layout_button.pack(side='right',padx=(6,0))
         self.category_values=[None,*CATEGORIES]
         self.category_combo=ttk.Combobox(searchbar,state='readonly',width=15,values=[self.t('all_types')]+[self.t(k) for k in CATEGORIES]); self.category_combo.pack(side='right',padx=(6,0)); self.category_combo.current(self.category_values.index(self.category_filter)); self.category_combo.bind('<<ComboboxSelected>>',self.select_category)
 
@@ -417,6 +437,8 @@ class App:
         self.tree.bind('<Delete>', lambda event: self.buttons['remove'].invoke())
         self.tree.bind('<space>', self.toggle_transfer)
         self.tree.bind('<Double-Button-1>', self.double_click)
+        self.tree.tag_configure('stripe', background='#F3F8F8' if self.theme=='light' else '#182628')
+        self.tree.bind('<Configure>', self.fit_columns)
         self.column_view = None
         self.rendered_rows = {}
         self.tree.bind('<<TreeviewSelect>>',self.on_select)
@@ -427,7 +449,14 @@ class App:
         self.bar=ttk.Progressbar(detail,mode='determinate',maximum=100); self.bar.pack(fill='x',pady=(16,10))
         detail_body=ttk.Frame(detail,style='Panel.TFrame'); detail_body.pack(fill='both',expand=True)
         self.detail=tk.Text(detail_body,wrap='word',height=12,borderwidth=0,highlightthickness=0,bg=c['panel'],fg=c['text'],font=('TkDefaultFont',10),state='disabled'); ds=ttk.Scrollbar(detail_body,orient='vertical',command=self.detail.yview); self.detail.configure(yscrollcommand=ds.set); ds.pack(side='right',fill='y'); self.detail.pack(side='left',fill='both',expand=True)
-        self.footer=ttk.Label(main,text=self.t('ready'),style='Muted.TLabel'); self.footer.pack(side='bottom',anchor='w',before=body); ttk.Separator(main).pack(side='bottom',fill='x',pady=(12,8),before=body)
+        band = ttk.Frame(main, style='Panel.TFrame', padding=(12,8))
+        band.pack(side='bottom', fill='x', pady=(10,0), before=body)
+        self.footer = ttk.Label(band, style='Panel.TLabel')
+        self.footer.pack(side='left')
+        self.totals = ttk.Label(band, style='Panel.TLabel', font=('TkDefaultFont',10,'bold'))
+        self.totals.pack(side='right')
+        self.total_bar = ttk.Progressbar(band, maximum=100, length=90)
+        self.total_bar.pack(side='right', fill='x', expand=True, padx=14)
         self.table_container = table
         if not self.show_details:
             detail.pack_forget()
@@ -461,6 +490,36 @@ class App:
             self.detail_panel.pack(side='right', fill='y', padx=(12, 0), before=self.table_container)
         else:
             self.detail_panel.pack_forget()
+
+    def toggle_columns(self):
+        self.full_table = not self.full_table
+        self.fit_columns()
+        self.tree.xview_moveto(0)
+
+    def fit_columns(self, event=None):
+        if not self.column_view:
+            return
+        self.layout_button.configure(text=self.t('fit_table' if self.full_table else 'full_table'))
+        columns = self.column_order
+        if not self.full_table:
+            # Reserve room for the filename. Always expose the primary status or
+            # schedule, then show only complete columns in priority order.
+            remaining = self.tree.winfo_width() - 150
+            chosen = ['file']
+            for name in columns[1:]:
+                width = self.tree.column(name, 'width')
+                if width > remaining and len(chosen) >= 3:
+                    break
+                chosen.append(name)
+                remaining -= width
+            columns = tuple(chosen)
+        if tuple(self.tree['displaycolumns']) != columns:
+            self.tree.configure(displaycolumns=columns)
+            if self.sort_column and self.sort_column not in columns:
+                self.sort_column, self.descending = None, False
+                for key in self.column_order:
+                    self.tree.heading(key, text=self.t(key))
+                self.refresh()
 
     def clear_filters(self):
         self.search.set('')
@@ -604,7 +663,7 @@ class App:
         cap=self.engine.settings()['global_limit']
         state_counts = Counter(row['state'] for row in rows)
         active = sum(count for state, count in state_counts.items() if self.state_matches('active', state))
-        self.summary.config(text=f"{len(rows)} {self.t('all')}   ·   {active} {self.t('active')}   ·   {state_counts['completed']} {self.t('completed')}")
+        self.summary_text = f"{len(rows)} {self.t('files')}   ·   {self.t('active')} {active}   ·   {self.t('completed')} {state_counts['completed']}"
         for key, button in self.nav.items():
             count = sum(total for state, total in state_counts.items() if self.state_matches(key, state))
             button.configure(text=f'{self.t(key)}  {count}', style='Nav.Primary.TButton' if key == self.filter else 'Nav.TButton')
@@ -617,18 +676,22 @@ class App:
             elif self.filter == 'scheduled':
                 columns = ('file','scheduled_at','priority','group_col','cap','progress','size','status','speed','eta')
             else:
-                columns = ('file','status','progress','size','speed','eta','received','saved_in',
+                columns = ('file','status','progress','speed','eta','size','received','saved_in',
                            'created_on','priority','group_col','cap','scheduled_at')
             if self.filter in ('queued','scheduled'):
                 columns += ('received','saved_in','created_on')
-            self.tree.configure(displaycolumns=columns)
-            self.tree.xview_moveto(0)
+            self.column_order = columns
             self.sort_column, self.descending = None, False
+            self.fit_columns()
+            self.tree.xview_moveto(0)
             for key in columns:
                 self.tree.heading(key, text=self.t(key))
         visible = sorted_downloads(visible, self.sort_column, self.descending, self.status) if self.sort_column else default_order(visible, self.filter)
         speed = sum(r.get('speed', 0) for r in rows if r['state'] == 'downloading')
-        self.footer.config(text=f"{len(visible)}/{len(rows)} {self.t('files')}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
+        self.footer.config(text=f"{self.t('overview')} {len(visible)}/{len(rows)} {self.t('files')}    ·    {self.t('speed')}: {human(speed)}/s    ·    {self.t('global_caption')}: {human(cap)+'/s' if cap else self.t('unlimited')}")
+        caption, percentage = transfer_summary(visible, self.t)
+        self.totals.configure(text=caption)
+        self.total_bar.configure(value=percentage)
         self.empty.configure(text=self.t('empty_filter' if rows else 'empty'))
         order = tuple(row['id'] for row in visible)
         existing = self.tree.get_children()
@@ -637,7 +700,7 @@ class App:
         if stale:
             self.tree.delete(*stale)
         displayed = {}
-        for row in visible:
+        for index, row in enumerate(visible):
             download_id = row['id']
             total = row['total']
             n = row['downloaded']
@@ -658,11 +721,12 @@ class App:
                 human(n), Path(row['target']).parent.name,
                 datetime.fromtimestamp(row['created']).strftime('%d/%m/%Y %H:%M'),
             )
-            displayed[download_id] = values
+            tags = (row['state'], 'stripe') if index % 2 else (row['state'],)
+            displayed[download_id] = (values, tags)
             if download_id not in self.rendered_rows:
-                self.tree.insert('', 'end', iid=download_id, values=values, tags=(row["state"],))
-            elif self.rendered_rows[download_id] != values:
-                self.tree.item(download_id, values=values, tags=(row["state"],))
+                self.tree.insert('', 'end', iid=download_id, values=values, tags=tags)
+            elif self.rendered_rows[download_id] != displayed[download_id]:
+                self.tree.item(download_id, values=values, tags=tags)
         if existing != order and self.tree.get_children() != order:
             self.tree.set_children('', *order)
         self.rendered_rows = displayed
@@ -715,9 +779,11 @@ class App:
             caption = self.t('selected_count').format(n=len(selected))
             self.summary.configure(text=caption)
             self.detail_name.configure(text=caption)
-            self.bar['value'] = 0
-            self.set_detail(self.t('selected_hint'))
+            sizes, percentage = transfer_summary([self.current[k] for k in selected], self.t)
+            self.bar['value'] = percentage
+            self.set_detail(sizes + '\n\n' + self.t('selected_hint'))
             return
+        self.summary.configure(text=self.summary_text)
         r=self.current.get(self.selected); st=r['state'] if r else None
         enabled={'monitor':r is not None, 'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
         label = {'error':'retry_action', 'needs_link':'resume'}.get(st, 'resume')

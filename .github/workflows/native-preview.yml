@@ -16,7 +16,7 @@ jobs:
         include:
           - os: windows-2022
             architecture: x64
-          - os: macos-26
+          - os: macos-15
             architecture: arm64
           - os: macos-15-intel
             architecture: x64
@@ -45,6 +45,17 @@ jobs:
         run: python -m pip install -r requirements-desktop.txt
       - name: Desktop tests (required)
         run: python -m unittest discover -s tests -p test_ui.py -v
+      - name: Capture manager on Apple Silicon
+        if: matrix.architecture == 'arm64'
+        continue-on-error: true
+        run: python tools/ui_screens.py
+      - uses: actions/upload-artifact@v4
+        if: matrix.architecture == 'arm64'
+        with:
+          name: VietFetch-mac-screens
+          path: screens/*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Check browser capture and link detection
         shell: bash
         run: |
