@@ -88,6 +88,19 @@ if action == "install-edge" {
                            width:box.width*screen.width,height:box.height*screen.height))
         }
     }
+    #if arch(x86_64)
+    // A frontmost process on Intel Tahoe may have no on-screen windows yet.
+    let deadline = Date().addingTimeInterval(270)
+    while Date() < deadline {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly,kCGNullWindowID) as? [[String:Any]] ?? []
+        if windows.contains(where: { entry in
+            let owner = entry[kCGWindowOwnerName as String] as? String ?? ""
+            let bounds = entry[kCGWindowBounds as String] as? [String:Double] ?? [:]
+            return owner.contains("Edge") && (bounds["Width"] ?? 0)>480 && (bounds["Height"] ?? 0)>300
+        }) {break}
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+    }
+    #endif
     var opened = false
     var navigated = false
     var attempts = 0

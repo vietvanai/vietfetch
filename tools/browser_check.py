@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import socketserver
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import signal
@@ -19,6 +20,28 @@ sys.path.insert(0, str(ROOT))
 from flowdown.browser_bridge import BrowserBridge, Capture, HOST
 from flowdown.engine import Engine
 from tools.register_browser import location, manifest
+
+INTEL_TAHOE = (sys.platform=='darwin' and platform.machine()=='x86_64'
+               and platform.mac_ver()[0].startswith('26.') and os.getenv('RUNNER_ENVIRONMENT')=='github-hosted')
+
+
+def diagnose(kind, binary):
+    # Report only test-app liveness and OS fault counts on the disposable runner.
+    reports = Path.home()/'Library/Logs/DiagnosticReports'
+    print('IconServices crash reports:',len(list(reports.glob('iconservicesagent*.ips'))))
+    subprocess.run(['screencapture','-x',f'screens/{kind}-failure.png'],timeout=10)
+    proc = subprocess.run(['./mac_prompt','pid',binary],capture_output=True,text=True,timeout=10)
+    pid = proc.stdout.strip()
+    if not pid.isdigit() or proc.returncode:
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        trace = Path(folder)/'sample.txt'
+        subprocess.run(['sample',pid,'1','10','-file',str(trace)],timeout=15)
+        if trace.is_file():
+            lines = trace.read_text(errors='replace').splitlines()
+            print('Main thread sample:', [line.strip()[:170] for line in lines
+                  if any(k in line.lower() for k in ('iconservices','iconforfile','xpc_connection_send_message_with_reply_sync','nsalert'))][:8])
+
 
 DATA = bytes(range(256)) * 16384
 
@@ -178,7 +201,7 @@ def first_permission(kind, server):
         assert x.isdigit() and y.isdigit()
         if '/result/toggled' not in server.results:
             act('click-switch-'+x+'-'+y, 'switch-retry')
-        wait_for(lambda:'/result/toggled' in server.results,'Switch did not receive a user gesture',8)
+        wait_for(lambda:'/result/toggled' in server.results,'Switch did not receive a user gesture',250 if INTEL_TAHOE else 8)
     act('allow','permission')
     try:
         wait_for(lambda:'/result/persisted' in server.results,'Prompt still visible',10)
@@ -186,7 +209,7 @@ def first_permission(kind, server):
         # Only retry after rechecking the visible permission text and active browser.
         result = subprocess.run(['./mac_prompt','allow',shot('permission-recheck')])
         print('Prompt recheck:',result.returncode)
-        wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',20)
+        wait_for(lambda:'/result/persisted' in server.results,'Missing downloads permission after reload',250 if INTEL_TAHOE else 20)
     shot('enabled')
     print('Permission granted and verified after page reload')
 
@@ -442,6 +465,8 @@ def run(kind, binary, tmp, packaged, cleanup):
     if mac and not firefox:
         # Virtual Mac displays can lack EGL. Keep the real window and permissions UI.
         command[1:1] = ['--disable-gpu','--force-renderer-accessibility']
+        if INTEL_TAHOE:
+            command[1:1] = ['--disable-background-networking','--disable-sync','--disable-background-timer-throttling']
     if first and kind == 'edge':
         command.remove('--load-extension='+str(extension))
         command[-1] = 'edge://extensions/'
@@ -453,8 +478,8 @@ def run(kind, binary, tmp, packaged, cleanup):
             Path('screens').mkdir(exist_ok=True)
             # Let Edge finish creating a window on a cold VM before scanning its controls.
             time.sleep(6)
-            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=210)
-        wait_for(lambda: '/result/installed' in server.results,'Extension did not load',90)
+            subprocess.run(['./mac_prompt','install-edge',str(extension)],check=True,timeout=480 if INTEL_TAHOE else 210)
+        wait_for(lambda: '/result/installed' in server.results,'Extension did not load',300 if INTEL_TAHOE else 90)
         wait_for(lambda: any(x.startswith('/result/ping-') for x in server.results),
                  'Host did not answer',45)
         assert '/result/ping-ready' in server.results, sorted(server.results)
@@ -531,6 +556,13 @@ def run(kind, binary, tmp, packaged, cleanup):
             print('RECOVERY ONLY: all transfer checks passed after renewed consent')
             raise AssertionError('Optional permission lost after browser quit')
         print('PASS',kind,'VietFetch file verified; original cancelled; declined download completed; manual cancel respected')
+    except Exception:
+        if INTEL_TAHOE:
+            try:
+                diagnose(kind,binary)
+            except (OSError,subprocess.SubprocessError) as error:
+                print('Diagnostic unavailable:',error)
+        raise
     finally:
         print('Browser events:',sorted(server.results))
         if proc.poll() is None:
