@@ -88,6 +88,9 @@ jobs:
           python -m pip install playwright==1.60.0
           python -m playwright install --no-shell chromium
       - name: Verify real browser handoff (required)
+        timeout-minutes: 6
+        env:
+          VF_CHROME_HEADLESS: ${{ matrix.os == 'macos-26-intel' && '1' || '0' }}
         shell: bash
         run: |
           host=dist/VietFetchHost/VietFetchHost

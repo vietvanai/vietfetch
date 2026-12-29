@@ -162,8 +162,12 @@ def main():
 
             extension = str(ROOT/'browser/chromium')
             with sync_playwright() as playwright:
+                # Use the full Chrome binary with extension support on virtual Intel Tahoe.
+                headless = os.environ.get('VF_CHROME_HEADLESS')=='1'
+                print('Launching Chrome for Testing, headless:',headless,flush=True)
                 context = playwright.chromium.launch_persistent_context(
-                    str(profile), executable_path=args.browser_executable, headless=False,
+                    str(profile), executable_path=args.browser_executable, headless=headless,
+                    channel="chromium" if headless else None,
                     env=env, chromium_sandbox=True, timeout=120_000, args=[
                         *(['--disable-gpu'] if sys.platform=='darwin' else []),
                         '--disable-extensions-except='+extension, '--load-extension='+extension,
