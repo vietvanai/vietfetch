@@ -8,8 +8,16 @@ if action == "quit" || action == "pid" {
     let binary = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath().path
     guard binary.hasPrefix("/Applications/"),
           ["Microsoft Edge","Brave Browser","firefox"].contains((binary as NSString).lastPathComponent) else { exit(5) }
-    let matches = NSWorkspace.shared.runningApplications.filter {
-        $0.executableURL?.resolvingSymlinksInPath().path == binary
+    func applications() -> [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter {
+            $0.executableURL?.resolvingSymlinksInPath().path == binary
+        }
+    }
+    var matches = applications()
+    let readyBy = Date().addingTimeInterval(8)
+    while action == "pid" && matches.isEmpty && Date() < readyBy {
+        RunLoop.current.run(until:Date().addingTimeInterval(0.2))
+        matches = applications()
     }
     guard matches.count == 1, let app = matches.first else { exit(6) }
     print(app.processIdentifier)

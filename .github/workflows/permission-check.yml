@@ -73,8 +73,11 @@ jobs:
                   host.wait_for(state='visible',timeout=30000)
                   host.screenshot(path='YouTube-Windows.png')
                   before=host.bounding_box()
-                  host.click()
-                  page.wait_for_function("w=>[...document.querySelectorAll('div')].some(el=>el.style.zIndex==='2147483646' && el.offsetWidth > w+30)", arg=before['width'])
+                  host.click(position={'x':before['width']-20,'y':18})
+                  host.screenshot(path='YouTube-Quality.png')
+                  page.keyboard.press('Escape')
+                  host.click(position={'x':32,'y':18})
+                  page.wait_for_function("w=>[...document.querySelectorAll('div')].some(el=>el.style.zIndex==='2147483646' && el.offsetHeight > 100 && el.offsetWidth > w)", arg=before['width'])
                   host.screenshot(path='YouTube-Connect.png')
                   print('PASS: live player overlay and disconnected-app prompt')
               finally:

@@ -34,6 +34,9 @@ def main():
         subprocess.run([get_ffmpeg_exe(),'-v','error','-i',str(root/'img.mp4'),'-i',str(root/'silence.m4a'),
                         '-c:v','libx264','-c:a','copy','-f','hls','-hls_time','1',str(root/'demo.m3u8')],
                        check=True,timeout=20)
+        subprocess.run([get_ffmpeg_exe(),'-v','error','-i',str(root/'img.mp4'),
+                        '-c:v','libvpx-vp9','-deadline','realtime','-cpu-used','8',str(root/'img.webm')],
+                       check=True,timeout=30)
         server=ThreadingHTTPServer(('127.0.0.1',0),functools.partial(SimpleHTTPRequestHandler,directory=tmp))
         threading.Thread(target=server.serve_forever,daemon=True).start()
         origin=f'http://127.0.0.1:{server.server_port}/'
@@ -43,10 +46,12 @@ def main():
                 formats=[dict(format_id='hls',protocol='m3u8_native',url=origin+'demo.m3u8',ext='mp4',
                               vcodec='avc1',acodec='aac',height=360,width=640)]
             else:
-                formats=[dict(format_id='a',protocol='https',url=origin+'silence.'+kind,ext=kind,
+                audio='webm' if kind=='vp9' else kind
+                picture='webm' if kind=='vp9' else 'mp4'
+                formats=[dict(format_id='a',protocol='https',url=origin+'silence.'+audio,ext=audio,
                               vcodec='none',acodec='aac' if kind=='m4a' else 'opus'),
-                         dict(format_id='v',protocol='https',url=origin+'img.mp4',ext='mp4',
-                              vcodec='mpeg4',acodec='none',height=360,width=640)]
+                         dict(format_id='v',protocol='https',url=origin+'img.'+picture,ext=picture,
+                              vcodec='vp9' if kind=='vp9' else 'mpeg4',acodec='none',height=360,width=640)]
             return client.process_ie_result(dict(id='VfDemo12345',title='Offline test',
                 webpage_url=url,extractor='fixture',extractor_key='Fixture',duration=2,formats=formats),download=True)
         class LocalLog(video.Quiet):
@@ -56,7 +61,7 @@ def main():
         try:
             with patch.object(video,'Quiet',LocalLog),patch.object(YoutubeDL,'extract_info',catalogue),patch.object(video,'converter',return_value=binary),patch.object(
                  video,'_public',side_effect=lambda f:f['url'].startswith(origin)):
-                for kind in ('m4a','webm','hls'):
+                for kind in ('m4a','webm','hls','vp9'):
                     target=root/(kind+'.mp4')
                     key=engine.add('https://www.youtube.com/watch?v=VfDemo12345',target,video_height=720)
                     deadline=time.monotonic()+50

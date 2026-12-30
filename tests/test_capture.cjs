@@ -47,6 +47,19 @@ for (const kind of ['chromium','firefox']) {
   vm.createContext(context);
   if (kind === 'firefox') context.importScripts('rules.js');
   vm.runInContext(read('background.js'),context);
+  const offers=[];
+  chrome.runtime.sendNativeMessage=(_,body,callback)=>{offers.push(body);callback({code:'queued'});};
+  const id='VfDemo12345';
+  const watch='https://www.youtube.com/watch?v='+id;
+  const video=(height,url=watch,frameId=0,incognito=false)=>chrome.runtime.onMessage.fire(
+      {action:'video',id,height},{id:'test',frameId,tab:{url,incognito}},()=>{});
+  video(720,watch+'&list=private');
+  video(0,'https://m.youtube.com/shorts/'+id);
+  video('720');video(541);video(720,watch,1);video(720,watch,0,true);
+  video(720,'https://www.youtube.com.evil.example/watch?v='+id);
+  video(720,'https://www.youtube.com/watch?v=VfDemo54321');
+  assert.deepEqual(JSON.parse(JSON.stringify(offers)),[
+    {v:1,action:'offer',url:watch,height:720},{v:1,action:'offer',url:watch}]);
   const rules = vm.runInContext('captureRules',context);
   let seq = 0;
   function tick() {

@@ -173,8 +173,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const id = url.pathname === '/watch' ? url.searchParams.get('v') :
         url.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})\/?$/)?.[1];
     if (!/^[\w-]{11}$/.test(id || '') || id !== message.id) return;
-    chrome.runtime.sendNativeMessage(HOST,{v:1,action:'offer',url:'https://www.youtube.com/watch?v='+id},reply => {
-      respond({queued:!chrome.runtime.lastError && reply?.code === 'queued'});
+    const offer={v:1,action:'offer',url:'https://www.youtube.com/watch?v='+id};
+    if (message.height!==undefined && message.height!==0) {
+      if (![144,240,360,480,720,1080,1440,2160].includes(message.height)) return;
+      offer.height=message.height;
+    }
+    chrome.runtime.sendNativeMessage(HOST,offer,reply => {
+      respond({queued:!chrome.runtime.lastError && reply?.code === 'queued',code:reply?.code});
     });
     return true;
   }

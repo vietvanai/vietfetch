@@ -110,7 +110,7 @@ jobs:
         run: bash tools/ffmpeg_mac.sh
       - name: Verify adaptive MP4 mux using generated local media
         run: python tools/media_check.py
-      - name: Build RC5 preview without Developer ID
+      - name: Build RC6 preview without Developer ID
         run: python tools/build_preview.py
       - name: Check macOS app and browser host slices
         if: runner.os == 'macOS'
@@ -166,7 +166,7 @@ jobs:
         run: python tools/verify_package.py
       - uses: actions/upload-artifact@v4
         with:
-          name: VietFetch-${{ steps.desktop.outputs.version }}-RC5-preview-${{ matrix.os }}-${{ matrix.architecture }}
+          name: VietFetch-${{ steps.desktop.outputs.version }}-RC6-preview-${{ matrix.os }}-${{ matrix.architecture }}
           path: release-out/
           if-no-files-found: error
           retention-days: 14

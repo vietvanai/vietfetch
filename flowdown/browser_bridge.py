@@ -5,6 +5,7 @@ can inspect user files. The capability is random, rotated each session and
 never written to the download database. Desktop consent is still required.
 """
 from __future__ import annotations
+from dataclasses import dataclass
 import hmac
 import json
 import os
@@ -63,6 +64,12 @@ def decode(data):
     return value
 
 
+@dataclass(frozen=True)
+class VideoOffer:
+    url: str
+    height: int
+
+
 def request(value):
     if type(value) is not dict or type(value.get('v')) is not int or value['v'] != 1:
         raise ValueError('Invalid version')
@@ -82,6 +89,13 @@ def request(value):
             raise ValueError('Invalid request')
         urls = [request({'v':1,'action':'offer','url':url})['url'] for url in value['urls']]
         return {'v':1, 'action':'offer_many', 'urls':list(dict.fromkeys(urls))}
+    if action=='offer' and set(value)=={'v','action','url','height'}:
+        from .video import HEIGHTS
+        url,height=value['url'],value['height']
+        if (type(height) is not int or height not in HEIGHTS or type(url) is not str or
+                not re.fullmatch(r'https://www\.youtube\.com/watch\?v=[\w-]{11}',url,re.ASCII)):
+            raise ValueError('Invalid video offer')
+        return dict(value)
     if action != 'offer' or set(value) != {'v', 'action', 'url'} or type(value['url']) is not str:
         raise ValueError('Invalid request')
     url = value['url']
@@ -312,7 +326,10 @@ class BrowserBridge:
                 self.slots.release()
                 return response('busy')
         try:
-            self.inbox.put_nowait(msg['urls'] if msg['action']=='offer_many' else msg['url'])
+            if 'height' in msg:
+                self.inbox.put_nowait(VideoOffer(msg['url'],msg['height']))
+            else:
+                self.inbox.put_nowait(msg['urls'] if msg['action']=='offer_many' else msg['url'])
         except queue.Full:
             return response('busy')
         return response('queued')

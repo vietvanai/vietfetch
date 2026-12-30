@@ -104,7 +104,13 @@ def plans(formats, merge):
     choices={}
     for f in public:
         height=f.get('height')
-        if not isinstance(height,int) or not 0<height<=2160 or f.get('ext')!='mp4' or f.get('vcodec') in (None,'none'):
+        if type(height) is not int or not 0<height<=2160 or f.get('vcodec') in (None,'none'):
+            continue
+        # VP9 picture-only tracks can be remuxed to MP4 locally with AAC audio.
+        # Never give a complete WebM file an MP4 extension or select silent video.
+        vp9=(merge and f.get('ext')=='webm' and f.get('protocol')=='https'
+             and f.get('acodec')=='none' and str(f.get('vcodec')).split('.')[0] in ('vp9','vp09'))
+        if not vp9 and f.get('ext')!='mp4':
             continue
         if f['protocol']=='m3u8_native' and not merge:
             continue
@@ -114,8 +120,8 @@ def plans(formats, merge):
             pair=(f,companion)
         else:
             continue
-        # Prefer a single HTTPS file at equal resolution, then paired HTTPS, then HLS.
-        priority=0 if f['protocol']=='m3u8_native' else (2 if len(pair)==1 else 1)
+        # At equal height keep native MP4 first, then VP9, then HLS.
+        priority=0 if f['protocol']=='m3u8_native' else (1 if vp9 else 2 if len(pair)==2 else 3)
         if height not in choices or priority>=choices[height][0]:
             choices[height]=(priority,pair)
     return [choices[h][1] for h in sorted(choices,reverse=True)]

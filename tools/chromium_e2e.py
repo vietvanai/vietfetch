@@ -106,12 +106,25 @@ def verify_video(page,app,engine):
     assert overlay.count()==1
     Path('screens').mkdir(exist_ok=True)
     player.screenshot(path='screens/VietFetch-YouTubeButton.png')
-    overlay.click()
+    overlay.click(position={'x':overlay.bounding_box()['width']-20,'y':18})
+    player.screenshot(path='screens/VietFetch-YouTubeQuality.png')
+    player.keyboard.press('ArrowDown')
+    player.keyboard.press('ArrowRight')
+    player.keyboard.press('Enter')
+    page.wait_for_function("async ()=>(await chrome.storage.local.get('videoHeight')).videoHeight===720",timeout=5000)
+    assert not engine.list() and app.bridge.inbox.empty()
+    player.reload()
+    overlay.wait_for(state='visible')
+    player.wait_for_timeout(700)
+    player.screenshot(path='screens/VietFetch-YouTube720.png')
+    overlay.click(position={'x':32,'y':18})
     wait_gui(app.root,lambda:dialog(app.root,'Review browser link'),'video review')
     review=dialog(app.root,'Review browser link')
     fields=[w for w in descendants(review) if type(w) is ttk.Entry]
     assert fields[0].get()=='https://www.youtube.com/watch?v=VfDemo54321',fields[0].get()
     assert fields[1].get().endswith('YouTube-VfDemo54321.mp4')
+    assert review.quality.height==720,review.quality.height
+    print('PASS: selected 720p persisted across reload and reached review via native host',flush=True)
     review.quality.choices.current(2)
     assert review.quality.height==1440
     button(review,'Cancel').invoke()
@@ -167,6 +180,41 @@ def verify(page, app, engine, server, target):
     assert target.read_bytes() == DATA
     print(f'Confirmed transfer matched the fixture SHA-256 {SHA}.', flush=True)
 
+    if os.environ.get('VF_LIVE_CHECK')=='1':
+        # Independent public HTTPS path. Compare against a known synthetic test signal.
+        for m in list(app.monitors.values()):
+            m.destroy()
+        app.root.update()
+        sample=target.with_name('video-thu.webm')
+        digest='3a8a653a2a44a4ba1c974a15c93162fa27138e2894c418b2cd7909af194cd91f'
+        offer('https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/green-a300hz.webm',
+              'Đã nhận liên kết.')
+        window=review()
+        fields=[w for w in descendants(window) if type(w) is ttk.Entry]
+        fields[1].delete(0,'end')
+        fields[1].insert(0,str(sample))
+        fields[2].insert(0,digest)
+        button(window,'Add and download').invoke()
+        until=monotonic()+45
+        while monotonic()<until:
+            app.root.update()
+            row=next((r for r in engine.list() if r['target']==str(sample)),None)
+            if row and row['state'] in ('completed','error','needs_link'):
+                if row['state']=='completed':
+                    from imageio_ffmpeg import get_ffmpeg_exe
+                    assert sha256(sample.read_bytes()).hexdigest()==digest
+                    subprocess.run([get_ffmpeg_exe(),'-nostdin','-v','error','-xerror','-i',str(sample),
+                                    '-map','0:V:0','-map','0:a:0','-f','null','-'],check=True,timeout=20)
+                    print('PUBLIC_VIDEO PASS HTTPS webm decoded audio and video SHA256',digest,flush=True)
+                else:
+                    print('::warning::PUBLIC_VIDEO NOT VERIFIED - '+str(row['error']),flush=True)
+                break
+            sleep(.1)
+        else:
+            print('::warning::PUBLIC_VIDEO timeout',flush=True)
+        for m in list(app.monitors.values()):
+            m.destroy()
+        app.root.update()
     handoff(app, False)
     check_status('Mở VietFetch')
     print('Disabling handoff invalidates the browser connection.', flush=True)
@@ -184,7 +232,10 @@ def capture_live(context,app,engine,folder):
         overlay=page.locator('[data-vietfetch=video]')
         overlay.wait_for(state='visible',timeout=25000)
         overlay.screenshot(path='screens/VietFetch-YouTubeLive.png',timeout=8000)
-        overlay.click(timeout=8000)
+        overlay.click(position={'x':overlay.bounding_box()['width']-20,'y':18},timeout=8000)
+        overlay.screenshot(path='screens/VietFetch-YouTubeLiveQuality.png',timeout=8000)
+        page.keyboard.press('Escape')
+        overlay.click(position={'x':32,'y':18},timeout=8000)
         wait_gui(app.root,lambda:dialog(app.root,'Review browser link'),'live video')
         review=dialog(app.root,'Review browser link')
         fields=[w for w in descendants(review) if type(w) is ttk.Entry]

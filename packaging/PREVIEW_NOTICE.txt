@@ -1,8 +1,8 @@
-VIETFETCH 0.9.0 RC5
+VIETFETCH 0.9.0 RC6
 Bản thử nghiệm chưa ký số. Hãy giữ nguyên các biện pháp bảo vệ của hệ điều hành.
-Sao lưu dữ liệu và các lượt tải dở trước khi nâng cấp. Đóng bản cũ trước khi mở RC5.
+Sao lưu dữ liệu và các lượt tải dở trước khi nâng cấp. Đóng bản cũ trước khi mở RC6.
 Trên Windows, chạy bộ cài hoặc giải nén toàn bộ bản di động rồi mở VietFetch/VietFetch.exe.
 Trên macOS, sao chép cả thư mục VietFetch Preview ra khỏi DMG trước khi mở VietFetch.app.
-Giữ VietFetchHost và browser-integration cạnh ứng dụng. Xem browser-integration/HUONG-DAN-RC5.md.
+Giữ VietFetchHost và browser-integration cạnh ứng dụng. Xem browser-integration/HUONG-DAN-RC6.md.
 Đăng ký kết nối trình duyệt là tùy chọn. Gỡ đăng ký thủ công theo browser-integration/BROWSER_SETUP.md trước khi di chuyển ứng dụng.
 Dữ liệu tải được lưu riêng trong thư mục FlowDown. Gỡ ứng dụng sẽ giữ lại thư viện và các tệp đã tải.

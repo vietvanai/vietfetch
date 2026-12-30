@@ -71,6 +71,92 @@ def register(name, host):
         raise ValueError
 
 
+PAGES={'Chrome':'chrome://extensions', 'Edge':'edge://extensions',
+       'Brave':'brave://extensions', 'Firefox':'about:debugging#/runtime/this-firefox'}
+
+
+def setup_steps(app,owner,name,extension):
+    """Show exactly which installed folder or manifest this browser accepts."""
+    import tkinter as tk
+    vi=app.lang=='vi'
+    firefox=name=='Firefox'
+    page=PAGES[name]
+    target=str(extension/'manifest.json' if firefox else extension)
+    win=owner.install_guide=tk.Toplevel(owner)
+    title=('Cài tiện ích trên ' if vi else 'Install extension in ')+name
+    win.title(title)
+    win.transient(owner)
+    win.geometry(f'+{max(0,owner.winfo_rootx()+20)}+{max(32,owner.winfo_rooty()+24)}')
+    body=ttk.Frame(win,padding=20)
+    body.pack(fill='both',expand=True)
+    ttk.Label(body,text=title,style='Heading.TLabel').pack(anchor='w')
+    ttk.Label(body,text=('Đã đăng ký kết nối. Hoàn tất các bước sau trong '+name+'.' if vi else
+                         'Bridge registered. Complete these steps in '+name+'.'),
+              foreground=app.c['primary']).pack(anchor='w',pady=(4,12))
+    def copy(value):
+        try:
+            win.clipboard_clear()
+            win.clipboard_append(value)
+            status.configure(text=('Đã sao chép địa chỉ.' if value==page else 'Đã sao chép đường dẫn.') if vi else 'Copied.')
+        except tk.TclError:
+            status.configure(text='Hãy chọn và sao chép thủ công.' if vi else 'Select and copy manually.')
+    def step(number,label,detail,value=None):
+        frame=ttk.Frame(body,style='Panel.TFrame',padding=(14,10))
+        frame.pack(fill='x',pady=4)
+        ttk.Label(frame,text=f'{number}   {label}',font=('TkDefaultFont',11,'bold'),style='Panel.TLabel').pack(anchor='w')
+        ttk.Label(frame,text=detail,style='Panel.TLabel',wraplength=565,justify='left').pack(anchor='w',pady=(4,2))
+        if value:
+            line=ttk.Frame(frame,style='Panel.TFrame')
+            line.pack(fill='x',pady=(5,0))
+            entry=ttk.Entry(line,width=48)
+            entry.insert(0,value)
+            entry.configure(state='readonly')
+            entry.pack(side='left',fill='x',expand=True)
+            if number==2: entry.xview_moveto(1)
+            ttk.Button(line,text='Sao chép' if vi else 'Copy',style='Nav.TButton',
+                       command=lambda:copy(value)).pack(side='right',padx=(8,0))
+    step(1,'Mở trang tiện ích' if vi else 'Open the extensions page',
+         'Dán địa chỉ này vào thanh địa chỉ và nhấn Enter.' if vi else 'Paste this into the address bar and press Enter.',page)
+    if firefox:
+        detail=('Chọn Tải tiện ích tạm thời (Load Temporary Add-on), rồi chọn tệp dưới đây. Nạp lại sau mỗi lần khởi động Firefox.' if vi else
+                'Choose Load Temporary Add-on and select this file. Repeat after restarting Firefox.')
+    else:
+        detail=('Bật Chế độ nhà phát triển và chọn Tải tiện ích đã giải nén (Load unpacked). Chọn thư mục dưới đây.' if vi else
+                'Enable Developer mode, choose Load unpacked and select this folder.')
+    if sys.platform=='darwin':
+        detail+=(' Dùng ⌘⇧G để dán đường dẫn.' if vi else ' Use ⌘⇧G to paste the path.')
+    step(2,('Chọn tệp manifest.json' if firefox else 'Chọn thư mục chromium') if vi else
+         ('Select manifest.json' if firefox else 'Select the chromium folder'),detail,target)
+    step(3,'Kiểm tra nút Tải về' if vi else 'Check the download button',
+         ('Tải lại trang video YouTube. Bấm Tải về ở góc trên bên trái để xem liên kết trong VietFetch. Muốn bắt cả tệp thường, bật Tự động bắt lượt tải trong tiện ích.' if vi else
+          'Reload a YouTube video. Use the top left button to review the link in VietFetch. For regular files, turn on automatic capture in the extension.'))
+    def folder():
+        try:
+            if sys.platform=='win32':
+                os.startfile(str(extension))
+            else:
+                subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(extension)])
+        except OSError:
+            status.configure(text='Dùng đường dẫn ở bước 2.' if vi else 'Use the path in step 2.')
+    def close(event=None):
+        win.destroy()
+        if owner.winfo_exists():
+            owner.grab_set()
+            owner.focus_set()
+    bottom=ttk.Frame(body)
+    bottom.pack(fill='x',pady=(12,0))
+    ttk.Button(bottom,text='Mở thư mục' if vi else 'Open folder',command=folder).pack(side='left')
+    ttk.Button(bottom,text='Xong' if vi else 'Done',style='Primary.TButton',command=close).pack(side='right')
+    status=ttk.Label(bottom,foreground=app.c['primary'])
+    status.pack(side='left',padx=10)
+    win.bind('<Escape>',close)
+    win.protocol('WM_DELETE_WINDOW',close)
+    win.update_idletasks()
+    win.minsize(max(640,win.winfo_reqwidth()),win.winfo_reqheight())
+    win.grab_set()
+    return win
+
+
 def browser_rows(app, parent, enable):
     vi = app.lang == 'vi'
     grid = ttk.Frame(parent, style='Panel.TFrame', padding=8)
@@ -111,17 +197,8 @@ def browser_rows(app, parent, enable):
             note.configure(text='Kết nối chưa sẵn sàng. Kiểm tra quyền ghi và đường dẫn đăng ký cũ.' if vi else
                            'Setup incomplete. Check write permissions and any previous host registration.')
             return
-        hint = ('about:debugging → This Firefox → Load Temporary Add-on → manifest.json' if name=='Firefox' else
-                ('Bật chế độ nhà phát triển → Tải tiện ích đã giải nén → chọn thư mục vừa mở.' if vi else
-                 'Enable developer mode → Load unpacked → choose the opened folder.'))
-        note.configure(text=hint)
-        try:
-            if sys.platform=='win32':
-                os.startfile(str(extension))
-            else:
-                subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(extension)])
-        except OSError:
-            note.configure(text=str(extension))
+        note.configure(text=name+(' · Tải lại trang YouTube sau khi nạp tiện ích.' if vi else ' · Reload YouTube after installation.'))
+        setup_steps(app,parent.winfo_toplevel(),name,extension)
 
     def check(name):
         update(name)
@@ -178,7 +255,7 @@ def diagnostics(app,owner):
     frame=ttk.Frame(win,padding=20)
     frame.pack(fill='both',expand=True)
     ttk.Label(frame,text=title,style='Heading.TLabel').pack(anchor='w')
-    ttk.Label(frame,text='VietFetch 0.9.0 RC5   ·   '+('Máy này' if vi else 'This device'),
+    ttk.Label(frame,text='VietFetch 0.9.0 RC6   ·   '+('Máy này' if vi else 'This device'),
               style='Muted.TLabel').pack(anchor='w',pady=(2,12))
     grid=ttk.Frame(frame,padding=12,style='Panel.TFrame')
     grid.pack(fill='x')

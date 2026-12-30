@@ -158,6 +158,31 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(len(self.engine.list()), 1)
         self.assertEqual(target.read_bytes(), DATA)
 
+    def test_browser_guide_and_preselected_height(self):
+        from flowdown.integration import setup_steps,PAGES
+        from flowdown.browser_bridge import forward
+        w=self.app.browser_dialog()
+        self.root.update()
+        next(b for b in descendants(w) if isinstance(b,ttk.Button) and b.cget('text')=='Enable handoff').invoke()
+        for name,page in PAGES.items():
+            path=self.folder/('firefox' if name=='Firefox' else 'chromium')
+            guide=setup_steps(self.app,w,name,path)
+            self.root.update()
+            entries=[e.get() for e in descendants(guide) if type(e) is ttk.Entry]
+            self.assertEqual(entries,[page,str(path/'manifest.json' if name=='Firefox' else path)])
+            if name!='Firefox':
+                next(b for b in descendants(guide) if isinstance(b,ttk.Button) and b.cget('text')=='Done').invoke()
+                self.root.update()
+                self.assertIs(self.root.grab_current(),w)
+        msg=dict(v=1,action='offer',height=720,url='https://www.youtube.com/watch?v=VfDemo12345')
+        self.assertEqual(forward(self.engine.data_dir,msg)['code'],'queued')
+        self.wait(lambda:not w.winfo_exists())
+        review=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel) and x.title()=='Review browser link')
+        self.assertEqual(review.quality.height,720)
+        self.assertFalse(self.engine.list())
+        review.destroy()
+        self.app._stop_bridge()
+
     def test_video_quality_before_lookup(self):
         dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
         quality=dialog.quality

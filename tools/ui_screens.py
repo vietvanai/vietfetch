@@ -164,6 +164,14 @@ def main():
                 win.destroy()
                 win = app.browser_dialog(welcome=True)
                 take(win,'Welcome'+suffix)
+                from flowdown.integration import setup_steps, PAGES
+                example=Path(r'C:\Apps\VietFetch Preview' if sys.platform=='win32' else '/Applications/VietFetch Preview')
+                for browser in PAGES:
+                    folder=example/'browser-integration/browser'/('firefox' if browser=='Firefox' else 'chromium')
+                    guide=setup_steps(app,win,browser,folder)
+                    take(guide,'Setup'+browser+suffix)
+                    guide.destroy()
+                    win.grab_set()
                 win.destroy()
                 win = app.browser_dialog()
                 take(win,'Handoff'+suffix)

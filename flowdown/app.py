@@ -85,7 +85,7 @@ WORDS['en'].update({
 })
 
 from .storage import app_data
-from .browser_bridge import BrowserBridge, Capture
+from .browser_bridge import BrowserBridge, Capture, VideoOffer
 from . import video
 from .compact import Floating, Mini, Completion, open_completed
 from .queue_view import queue_window, bind_drag, reorder
@@ -426,7 +426,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC5", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC6", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -1173,13 +1173,15 @@ class App:
         if done:
             self.show_completed(done)
         setup = self.browser_window
-        if self.bridge and (not self.modal_open() or (setup and self.root.grab_current() is setup)):
+        if self.bridge and (not self.modal_open() or (setup and self.root.grab_current() in (setup,getattr(setup,"install_guide",setup)))):
             url=self.bridge.take()
             if url is not None:
                 if setup:
                     setup.destroy()
                 self.root.deiconify(); self.root.lift()
                 if isinstance(url, Capture): self.add_dialog(initial_url=url.url, capture=url)
+                elif isinstance(url, VideoOffer):
+                    self.add_dialog(initial_url=url.url,video_height=url.height)
                 elif isinstance(url, list):
                     self.batch_dialog(url)
                 else:
@@ -1259,10 +1261,10 @@ class App:
             self.engine.browser_option('browser_wake',wake.get())
             update()
         refresh_checks = browser_rows(self, f, enable_and_remember)
-        steps = (('Chọn Kết nối cạnh trình duyệt bạn dùng. VietFetch sẽ mở thư mục tiện ích.',
+        steps = (('Chọn Kết nối cạnh trình duyệt bạn dùng. Làm theo hướng dẫn cài tiện ích.',
                   'Mở trang tiện ích bên trên. Bật chế độ nhà phát triển và tải thư mục đã giải nén. Với Firefox, nạp tạm manifest.json sau mỗi lần mở lại.',
                   'Bật Tự động bắt lượt tải trong tiện ích và cấp quyền. Tải lại trang YouTube để thấy nút Tải về.') if vi else
-                 ('Choose Connect to register and open the extension folder.',
+                 ('Choose Connect to register and see installation steps.',
                   'Enable developer mode and load unpacked. On Firefox load manifest.json as a temporary add-on after every restart.',
                   'Enable automatic capture in the extension and grant download permission. Reload YouTube to show the button.'))
         for i,k in enumerate(steps,1):
@@ -1474,7 +1476,7 @@ class App:
         win=tk.Toplevel(self.root); win.title(title); self.root.update_idletasks()
         x=self.root.winfo_rootx()+max(0,(self.root.winfo_width()-width)//2); y=self.root.winfo_rooty()+max(0,(self.root.winfo_height()-height)//2)
         win.geometry(f'{width}x{height}{x:+d}{y:+d}'); win.configure(bg=self.c['bg']); win.transient(self.root); win.grab_set(); return win
-    def add_dialog(self,initial_url=None,capture=None):
+    def add_dialog(self,initial_url=None,capture=None,video_height=0):
         if self.closing:return
         title = self.t('browser_review') if initial_url else self.t('new')
         w=self.dialog(title,710,635 if capture else 575)
@@ -1557,6 +1559,8 @@ class App:
         balance_box.grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
         from .quality_view import Quality
         quality=w.quality=Quality(self,f,vals['url'],options,balance_box,lambda title: suggest(video_title=title))
+        if video_height and quality.key and video_height in quality.values:
+            quality.choices.current(quality.values.index(video_height))
         allow = tk.BooleanVar(value=False)
         duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow,style='Column.TCheckbutton')
         def warn(*args):
