@@ -451,7 +451,7 @@ class Engine:
 
     def list(self):
         with self.lock:
-            rows = [dict(r) for r in self.db.execute('SELECT * FROM downloads ORDER BY created DESC')]
+            rows = [dict(r) for r in self.db.execute('SELECT *,rowid AS insertion_order FROM downloads ORDER BY created DESC, rowid DESC')]
             for r in rows:
                 if r['id'] in self.progress: r.update(self.progress[r['id']])
             return rows
@@ -472,7 +472,7 @@ class Engine:
             if self.closed:
                 return False
             rows = self.db.execute("""SELECT id, priority FROM downloads WHERE state='queued'
-                ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, id""")
+                ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, rowid""")
             priorities = dict(rows)
             if source not in priorities or priorities[source]!=priorities.get(target):
                 return False
@@ -595,7 +595,7 @@ class Engine:
             if queue_name is not None:
                 query += ' WHERE queue_name=?'
                 params = (queue_name,)
-            rows = list(self.db.execute(query + ' ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, id', params))
+            rows = list(self.db.execute(query + ' ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, rowid', params))
             if selected is not None:
                 rows = [row for row in rows if row["id"] in selected]
             result = dict(total=len(rows), changed=0, skipped=0, needs_link=0, needs_review=0, schedules_cancelled=0)
@@ -808,7 +808,7 @@ class Engine:
         # Caller holds lock. Global cap; at most one active task per host.
         if self.closed: return
         used = {urllib.parse.urlsplit(self.urls[i]).hostname for i in self.workers if i in self.urls}
-        rows = list(self.db.execute("SELECT id,scheduled_at,stop_at FROM downloads WHERE state='queued' ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, id"))
+        rows = list(self.db.execute("SELECT id,scheduled_at,stop_at FROM downloads WHERE state='queued' ORDER BY priority DESC, queue_rank IS NULL, queue_rank, created, rowid"))
         for row in rows:
             if len(self.workers) >= self.max_active: break
             id = row['id']

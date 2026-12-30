@@ -226,7 +226,7 @@ def repeat_key(days):
 
 def default_order(rows, view):
     if view == 'queued':
-        return sorted(rows, key=lambda r: (r['state'] == 'retry_wait', -r['priority'], r.get('queue_rank') is None, r.get('queue_rank') or 0, r['created'], r['id']))
+        return sorted(rows, key=lambda r: (r['state'] == 'retry_wait', -r['priority'], r.get('queue_rank') is None, r.get('queue_rank') or 0, r['created'], r.get('insertion_order',0), r['id']))
     if view == 'scheduled':
         return sorted(rows, key=lambda r: (r['scheduled_at'], -r['priority'], r['created'], r['id']))
     return rows

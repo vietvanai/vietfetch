@@ -56,6 +56,10 @@ class RC3(unittest.TestCase):
     def test_queue(self):
         with patch.object(self.e,'_dispatch'):
             a,b,c = [self.e.add('https://example.org/'+n,self.root/n) for n in 'abc']
+            # Coarse Windows clock can assign the same timestamp to all three.
+            for key in (a,b,c):
+                self.e._set(key,created=100)
+            self.assertEqual([x['id'] for x in default_order(self.e.list(),'queued')],[a,b,c])
             self.e._set(c,priority=1)
             self.assertTrue(self.e.move_queued(b,a))
             self.assertFalse(self.e.move_queued(c,b))
