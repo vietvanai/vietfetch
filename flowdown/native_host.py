@@ -39,6 +39,8 @@ def serve(stdin, stdout, data_dir):
                 browser_input = stdin.fileno()
             except (AttributeError, OSError):
                 pass  # In-memory protocol tests have no file descriptor.
+        from .wake import start_if_needed
+        start_if_needed(data_dir,message)
         result = forward(data_dir, message, browser_input=browser_input)
     except (EOFError, ValueError, UnicodeError, OSError, TypeError):
         result = response('invalid_request')

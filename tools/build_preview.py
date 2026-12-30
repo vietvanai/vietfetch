@@ -11,6 +11,12 @@ if (ROOT/'dist').exists():
     raise SystemExit('Move the existing dist directory out of the project before a clean build.')
 icon = ASSETS/'VietFetch.ico' if sys.platform == 'win32' else ROOT/'branding/icons/icon-1024.png'
 cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--collect-data','certifi','--onedir','--name','VietFetch','--icon',str(icon),'--add-data',f'{ASSETS}:flowdown/assets']
+from imageio_ffmpeg import get_ffmpeg_exe
+ffmpeg=ROOT/'build-tools'/('ffmpeg.exe' if sys.platform=='win32' else 'ffmpeg')
+ffmpeg.parent.mkdir(exist_ok=True)
+shutil.copy2(get_ffmpeg_exe(),ffmpeg)
+subprocess.run([str(ffmpeg),'-version'],check=True)
+cmd.extend(['--add-binary',f'{ffmpeg}:.'])
 deno = shutil.which('deno')
 if not deno:
     raise RuntimeError('Deno required for the video package')
@@ -47,7 +53,7 @@ if sys.platform=='darwin' and signer:
     verify(ROOT/'dist/VietFetchHost/VietFetchHost',signer)
 
 # Ship the exact extension source and registration instructions with the preview.
-# The registration script remains an explicit Python-based per-user action.
+# All setup operations use the packaged host, without requiring a system Python.
 integration=ROOT/'dist'/'browser-integration'
 if integration.exists(): shutil.rmtree(integration)
 shutil.copytree(ROOT/'browser',integration/'browser',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
@@ -55,11 +61,17 @@ shutil.copytree(ROOT/'flowdown',integration/'flowdown',ignore=shutil.ignore_patt
 (integration/'tools').mkdir(); shutil.copy2(ROOT/'tools/register_browser.py',integration/'tools/register_browser.py')
 shutil.copy2(ROOT/'launch_host.py',integration/'launch_host.py')
 shutil.copy2(ROOT/'docs/BROWSER_SETUP.md',integration/'BROWSER_SETUP.md')
+shutil.copy2(ROOT/'docs/RC4.md',integration/'HUONG-DAN-RC4.md')
+(integration/'FFmpeg.txt').write_text(
+    'FFmpeg binary distributed with imageio-ffmpeg 0.6.0. Build flags and license follow.\n'
+    'Upstream source https://ffmpeg.org/releases/ and https://github.com/imageio/imageio-ffmpeg/tree/v0.6.0\n'
+    +subprocess.check_output([str(ffmpeg),'-version'],text=True)
+    +subprocess.check_output([str(ffmpeg),'-L'],text=True,stderr=subprocess.STDOUT),encoding='utf-8')
 shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md')
 
 # A fresh build ID links binary smoke and packaging.
 (ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
     'build_id': uuid.uuid4().hex, 'platform': sys.platform,
-    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC3',
+    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC4',
     'developer_id_signed': sys.platform=='darwin' and bool(signer),
 },indent=2)+'\n',encoding='utf-8')

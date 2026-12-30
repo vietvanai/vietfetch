@@ -177,6 +177,22 @@ registerCapture();
 chrome.permissions.onAdded.addListener(registerCapture);
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
+  if (message?.action === 'pageMedia') {
+    if (!sender.tab || sender.tab.incognito || sender.frameId!==0 || typeof message.url!=='string') return;
+    const site=mediaOrigin(sender.url);
+    if (!site) return;
+    let media;
+    try { media=new URL(message.url); } catch (_) {return;}
+    if (!['https:','http:'].includes(media.protocol) || media.username || media.password ||
+        new TextEncoder().encode(media.href).length>8192) return;
+    chrome.permissions.contains({origins:[site]},ok=>{
+      if(!ok || chrome.runtime.lastError) return respond({queued:false});
+      chrome.runtime.sendNativeMessage(HOST,{v:1,action:'offer',url:media.href},reply=>{
+        respond({queued:!chrome.runtime.lastError && reply?.code==='queued'});
+      });
+    });
+    return true;
+  }
   if (message?.action === 'video') {
     // Derive the one permitted URL from the sending tab, never from page data.
     if (sender.frameId !== 0 || sender.tab?.incognito || !sender.tab) return;
@@ -210,3 +226,43 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   return true;
 });
+
+// Register exactly the sites the user selected. Never request all sites at once.
+const mediaRegistrations=new Map();
+function mediaOrigin(raw) {
+  try {
+    const u=new URL(raw);
+    if (!['http:','https:'].includes(u.protocol) || !u.hostname || u.hostname.includes('*') ||
+        /(^|\.)youtube\.com$/i.test(u.hostname)) return null;
+    return u.protocol+'//'+u.hostname+'/*';
+  } catch (_) {return null;}
+}
+async function refreshSites(){
+  const grants=await (typeof browser!=='undefined'?browser:chrome).permissions.getAll();
+  const matches=(grants.origins || []).filter(o=>mediaOrigin(o)===o);
+  if (chrome.scripting?.registerContentScripts) {
+    const id='vf-approved-media';
+    const current=await chrome.scripting.getRegisteredContentScripts({ids:[id]});
+    if (!matches.length) {
+      if (current.length) await chrome.scripting.unregisterContentScripts({ids:[id]});
+    } else {
+      const spec={id,matches,js:['media.js'],runAt:'document_idle'};
+      if (current.length) await chrome.scripting.updateContentScripts([spec]);
+      else await chrome.scripting.registerContentScripts([spec]);
+    }
+  } else if (typeof browser!=='undefined' && browser.contentScripts) {
+    for (const [origin,reg] of mediaRegistrations) if (!matches.includes(origin)){
+      await reg.unregister();mediaRegistrations.delete(origin);
+    }
+    for (const origin of matches) if(!mediaRegistrations.has(origin)){
+      mediaRegistrations.set(origin,await browser.contentScripts.register({matches:[origin],js:[{file:'media.js'}]}));
+    }
+  }
+}
+if(chrome.permissions.getAll){
+  let last=Promise.resolve();
+  const update=()=>{last=last.then(refreshSites).catch(()=>badge('!','Kiểm tra lại quyền truy cập trang'));};
+  chrome.permissions.onAdded.addListener(update);
+  chrome.permissions.onRemoved.addListener(update);
+  update();
+}

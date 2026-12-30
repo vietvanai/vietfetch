@@ -366,7 +366,7 @@ class Engine:
           created REAL NOT NULL, updated REAL NOT NULL)''')
         # Additive migration; leave all existing download IDs and checkpoints intact.
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(downloads)')}
-        for col, spec in (('queue_rank','INTEGER'),('balance','INTEGER NOT NULL DEFAULT 0'),('source_digest','TEXT'),('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
+        for col, spec in (('video_height','INTEGER NOT NULL DEFAULT 0'),('queue_rank','INTEGER'),('balance','INTEGER NOT NULL DEFAULT 0'),('source_digest','TEXT'),('restore_state','TEXT'), ('vault_digest','TEXT'), ('repeat_days','INTEGER NOT NULL DEFAULT 0'), ('repeat_name','TEXT'), ('scheduled_at','REAL'), ('stop_at','REAL'), ('retry_at','REAL'), ('retry_count','INTEGER NOT NULL DEFAULT 0'), ('priority','INTEGER NOT NULL DEFAULT 0'), ('queue_name',"TEXT NOT NULL DEFAULT ''"), ('publish_hash','TEXT'), ('publish_size','INTEGER'), ('saved_source','INTEGER NOT NULL DEFAULT 0')):
             if col not in columns: self.db.execute(f'ALTER TABLE downloads ADD COLUMN {col} {spec}')
         self.db.execute('CREATE INDEX IF NOT EXISTS source_index ON downloads(source_digest)')
         self.db.execute('CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
@@ -644,8 +644,10 @@ class Engine:
                 (key, resource_key(validate_url(url)), resource_key(validate_url(url)))).fetchone()
             return dict(row) if row else None
 
-    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True, *, balance=False):
+    def add(self, url, target, connections=4, expected_hash=None, speed_limit=0, start=True, *, balance=False, video_height=0):
         url = validate_url(url)
+        if video_height and (video_height not in video.HEIGHTS or not video.video_id(url)):
+            raise DownloadError('Invalid video height.')
         if not 1 <= int(connections) <= 16: raise DownloadError('Connections must be between 1 and 16.')
         if not 0 <= int(speed_limit) <= 2**40: raise DownloadError('Speed limit must be between 0 and 1 TiB/s.')
         target = Path(target).expanduser().absolute()
@@ -660,7 +662,7 @@ class Engine:
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
             try:
-                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,source_digest,balance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now,source_key(url),int(balance)))
+                self.db.execute('INSERT INTO downloads(id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,source_digest,balance,video_height) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', (id,target.name,public_url(url),str(target),'queued' if start else 'paused',int(connections),expected_hash,int(speed_limit),now,now,source_key(url),int(balance),video_height))
                 self.db.commit()
             except sqlite3.IntegrityError:
                 self.db.rollback(); raise DownloadError('Destination reserved by another download.') from None
@@ -763,11 +765,11 @@ class Engine:
         with self.db:
             self.db.execute("""INSERT INTO downloads
                 (id,name,origin,target,state,connections,expected_hash,speed_limit,created,updated,
-                 priority,queue_name,scheduled_at,stop_at,repeat_days,repeat_name,source_digest,balance)
-                VALUES(?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 priority,queue_name,scheduled_at,stop_at,repeat_days,repeat_name,source_digest,balance,video_height)
+                VALUES(?,?,?,?,'scheduled',?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (key,name,public_url(url),str(target),row['connections'],row['expected_hash'],
                  row['speed_limit'],now,now,row['priority'],row['queue_name'],start,end,
-                 row['repeat_days'],original.name,source_key(url),row['balance']))
+                 row['repeat_days'],original.name,source_key(url),row['balance'],row['video_height']))
         self.urls[key] = url
 
     def _schedule_loop(self):
@@ -853,6 +855,15 @@ class Engine:
             self.retry_deadlines.pop(id,None)
             self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
             self._dispatch()
+
+    def browser_option(self,name,value=None):
+        if name not in ('browser_wake','guide_rc4'):
+            raise ValueError
+        with self.lock, self.db:
+            if value is not None:
+                self.db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',(name,int(value)))
+            entry=self.db.execute('SELECT value FROM settings WHERE key=?',(name,)).fetchone()
+            return bool(entry and entry[0])
 
     def startup_options(self):
         with self.lock:
@@ -1059,7 +1070,7 @@ class Engine:
                     self.global_limiter.wait(n-last,stop)
                     self._update_progress(id,n,total,started,0)
                     last=n
-            part = video.download(key,work,report,stop)
+            part = video.download(key,work,report,stop,row["video_height"])
             size = part.stat().st_size
             report(size,size)
             info = Probe(size,None,False,info.identity)

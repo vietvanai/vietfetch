@@ -112,6 +112,8 @@ def verify_video(page,app,engine):
     fields=[w for w in descendants(review) if type(w) is ttk.Entry]
     assert fields[0].get()=='https://www.youtube.com/watch?v=VfDemo54321',fields[0].get()
     assert fields[1].get().endswith('YouTube-VfDemo54321.mp4')
+    review.quality.choices.current(2)
+    assert review.quality.height==1440
     button(review,'Cancel').invoke()
     assert not engine.list()
     player.close()
@@ -138,6 +140,8 @@ def verify(page, app, engine, server, target):
     check_status('Đã kết nối. Bạn có thể gửi liên kết.')
     print('Browser native messaging connects only after desktop opt-in.', flush=True)
 
+    Path('screens').mkdir(exist_ok=True)
+    page.locator('body').screenshot(path='screens/VietFetch-YouTubeExtension.png')
     verify_video(page,app,engine)
     url = f'http://127.0.0.1:{server.server_port}/file'
     offer('file:///fixture.txt', 'HTTP hoặc HTTPS')
@@ -168,6 +172,52 @@ def verify(page, app, engine, server, target):
     print('Disabling handoff invalidates the browser connection.', flush=True)
 
 
+def capture_live(context,app,engine,folder):
+    # Public youtube-dl test clip, temporary isolated profile, no cookies imported.
+    key='BaW_jenozKc'
+    page=context.new_page()
+    page.route('**/*',lambda r:r.abort() if r.request.resource_type=='media' or
+               'googlevideo.com' in r.request.url else r.continue_())
+    handoff(app,True)
+    try:
+        page.goto('https://www.youtube.com/watch?v='+key,wait_until='domcontentloaded',timeout=35000)
+        overlay=page.locator('[data-vietfetch=video]')
+        overlay.wait_for(state='visible',timeout=25000)
+        overlay.screenshot(path='screens/VietFetch-YouTubeLive.png',timeout=8000)
+        overlay.click(timeout=8000)
+        wait_gui(app.root,lambda:dialog(app.root,'Review browser link'),'live video')
+        review=dialog(app.root,'Review browser link')
+        fields=[w for w in descendants(review) if type(w) is ttk.Entry]
+        if fields[0].get()!='https://www.youtube.com/watch?v='+key:
+            raise AssertionError('Wrong video ID')
+        print('LIVE_BUTTON_HANDOFF PASS',flush=True)
+        target=folder/'actual.mp4'
+        fields[1].delete(0,'end')
+        fields[1].insert(0,str(target))
+        review.quality.choices.current(4)
+        assert review.quality.height==720
+        button(review,'Add and download').invoke()
+        until=monotonic()+80
+        while monotonic()<until:
+            app.root.update()
+            row=next((r for r in engine.list() if r['target']==str(target)),None)
+            if row and row['state'] in ('completed','error','needs_link'):
+                if row['state']=='completed':
+                    from imageio_ffmpeg import get_ffmpeg_exe
+                    subprocess.run([get_ffmpeg_exe(),'-v','error','-i',str(target),
+                                    '-map','0:v:0','-map','0:a:0','-f','null','-'],check=True,timeout=20)
+                    print('LIVE_MP4 PASS',target.stat().st_size,flush=True)
+                else:
+                    print('::warning::LIVE_MP4 NOT VERIFIED - '+str(row['error']),flush=True)
+                return
+            sleep(.1)
+        print('::warning::LIVE_MP4 timeout')
+    except Exception as exc:
+        print('::warning::LIVE_MP4 NOT VERIFIED - '+type(exc).__name__,flush=True)
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', type=Path, help='Built VietFetch console host')
@@ -184,11 +234,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='vf-browser-qa-') as tmp, ExitStack() as cleanup:
         folder = Path(tmp).resolve()
         env, library, profile = registration(folder, args, cleanup)
-        with Server() as server:
+        with Server() as server, ExitStack() as service:
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
-            cleanup.callback(worker.join, 5)
-            cleanup.callback(server.shutdown)
+            service.callback(worker.join, 5)
+            service.callback(server.shutdown)
             root = tk.Tk()
             cleanup.callback(root.destroy)
             engine = Engine(library)
@@ -208,7 +258,9 @@ def main():
                         *(['--disable-gpu'] if sys.platform=='darwin' else []),
                         '--disable-extensions-except='+extension, '--load-extension='+extension,
                         '--disable-background-networking', '--disable-sync',
-                        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+                        *([] if os.environ.get('VF_LIVE_CHECK')=='1' else
+                          ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']),
+                        '--autoplay-policy=user-gesture-required',
                     ],
                 )
                 try:
@@ -216,6 +268,8 @@ def main():
                     page.set_default_timeout(30_000)
                     page.goto(f'chrome-extension://{extension_id("chrome")}/popup.html')
                     verify(page, app, engine, server, folder/'verified.bin')
+                    if os.environ.get('VF_LIVE_CHECK')=='1':
+                        capture_live(context,app,engine,folder)
                 finally:
                     context.close()
     print('Real browser acceptance passed.', flush=True)

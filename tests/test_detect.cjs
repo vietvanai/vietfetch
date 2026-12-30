@@ -42,3 +42,12 @@ for (const kind of ['chromium','firefox']) {
   assert.equal(nodes.connection.className,'offline');
   console.log(kind,'OK');
 }
+for (const kind of ['chromium','firefox']) {
+  const script=fs.readFileSync(path.join(__dirname,'..','browser',kind,'detect.js'),'utf8');
+  const fixtures=['https://site.test/movie.mp4','https://site.test/voice.mp3','blob:https://site.test/1',
+    'https://s.test/unsafe.m3u8','https://s.test/protected.mp4','https://s.test/a.mpd'];
+  const document={links:[],querySelectorAll:()=>fixtures.map((currentSrc,i)=>({currentSrc,mediaKeys:i===4,querySelectorAll:()=>[]}))};
+  assert.deepEqual([...vm.runInNewContext(script,{document,URL,TextEncoder})],fixtures.slice(0,2));
+  const location=new URL('https://www.youtube.com/watch?v=VfDemo12345&list=private');
+  assert.deepEqual([...vm.runInNewContext(script,{document,location,URL,TextEncoder})],['https://www.youtube.com/watch?v=VfDemo12345']);
+}

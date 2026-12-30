@@ -27,6 +27,10 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "connectChrome"; Description: "Chrome"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
+Name: "connectEdge"; Description: "Edge"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
+Name: "connectBrave"; Description: "Brave"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
+Name: "connectFirefox"; Description: "Firefox"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
 [Files]
 Source: "..\..\dist\VietFetch\*"; DestDir: "{app}\VietFetch"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\dist\VietFetchHost\*"; DestDir: "{app}\VietFetchHost"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -36,4 +40,15 @@ Source: "..\..\packaging\PREVIEW_NOTICE.txt"; DestDir: "{app}"; Flags: ignorever
 [Icons]
 Name: "{group}\VietFetch Preview"; Filename: "{app}\VietFetch\VietFetch.exe"; WorkingDir: "{app}\VietFetch"
 Name: "{autodesktop}\VietFetch Preview"; Filename: "{app}\VietFetch\VietFetch.exe"; Tasks: desktopicon
-; No auto-launch, browser registration, elevation, or deletion of the legacy data folder.
+[Run]
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser chrome --apply"; Tasks: connectChrome; Flags: runhidden waituntilterminated skipifsilent
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser edge --apply"; Tasks: connectEdge; Flags: runhidden waituntilterminated skipifsilent
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser brave --apply"; Tasks: connectBrave; Flags: runhidden waituntilterminated skipifsilent
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser firefox --apply"; Tasks: connectFirefox; Flags: runhidden waituntilterminated skipifsilent
+[UninstallRun]
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser chrome --remove --apply"; Tasks: connectChrome; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser edge --remove --apply"; Tasks: connectEdge; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser brave --remove --apply"; Tasks: connectBrave; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser firefox --remove --apply"; Tasks: connectFirefox; Flags: runhidden waituntilterminated skipifdoesntexist
+[Run]
+Filename: "{app}\VietFetch\VietFetch.exe"; Description: "Open VietFetch and finish browser setup"; Flags: postinstall nowait skipifsilent

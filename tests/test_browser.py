@@ -99,7 +99,9 @@ class RegistrationTests(unittest.TestCase):
             self.assertEqual(set(m['permissions']), expected);self.assertNotIn('host_permissions',m);self.assertEqual(m['content_scripts'],[{
                 'matches':['https://www.youtube.com/*','https://m.youtube.com/*','https://youtube.com/*'],
                 'js':['video.js'],'run_at':'document_idle'}]);self.assertNotIn('externally_connectable',m)
-            self.assertEqual(m.get('optional_permissions'), ['downloads'])
+            sites=['https://*/*','http://*/*']
+            self.assertEqual(m.get('optional_permissions'), ['downloads']+([] if kind=='chromium' else sites))
+            self.assertEqual(m.get('optional_host_permissions',[]), sites if kind=='chromium' else [])
             self.assertTrue((ROOT/'browser'/kind/'popup.js').is_file())
     def test_manifest_encoding_is_independent_of_system_locale(self):
         from unittest.mock import patch

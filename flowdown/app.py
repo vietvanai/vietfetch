@@ -426,7 +426,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC3", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC4", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -1220,7 +1220,7 @@ class App:
                     self.root.after_cancel(callback)
             self._stop_tray()
             self._stop_bridge()
-    def browser_dialog(self):
+    def browser_dialog(self,welcome=False):
         if self.closing:return
         w=self.dialog(self.t('browser'),720,610); w.minsize(720,610)
         self.browser_window = w
@@ -1229,21 +1229,46 @@ class App:
                 self.browser_window = None
         w.bind('<Destroy>',forget,add='+')
         f=ttk.Frame(w,padding=18); f.pack(fill='both',expand=True)
-        ttk.Label(f,text=self.t('capture_title'),style='Heading.TLabel').pack(anchor='w')
+        vi=self.lang=='vi'
+        heading=('Kết nối trình duyệt đầu tiên' if vi else 'Connect your first browser') if welcome else self.t('capture_title')
+        ttk.Label(f,text=heading,style='Heading.TLabel').pack(anchor='w',pady=(0,6))
+        if welcome:
+            self.engine.browser_option('guide_rc4',True)
         bar=ttk.Frame(f,style='Panel.TFrame',padding=12); bar.pack(fill='x')
         status=ttk.Label(bar,style='Panel.TLabel',font=('TkDefaultFont',11,'bold'))
         status.pack(side='left')
-        ttk.Label(f,text=self.t('capture_scope'),style='Muted.TLabel').pack(anchor='w',pady=(5,12))
+        wake=tk.BooleanVar(w,value=self.engine.browser_option('browser_wake') or welcome)
+        def save_wake():
+            if wake.get() and not self.bridge:
+                try:
+                    self.bridge=BrowserBridge(self.engine.data_dir)
+                except (OSError,ValueError):
+                    wake.set(False)
+                    status.configure(text=self.t('browser_failed'),foreground=self.c['danger'])
+                    return
+            if wake.get():
+                self.engine.save_startup_options(self.engine.startup_options()[0],True)
+            self.engine.browser_option('browser_wake',wake.get())
+            update()
+        ttk.Checkbutton(f,variable=wake,command=save_wake,
+                        text='Tự mở VietFetch khi tiện ích gửi liên kết' if vi else 'Launch VietFetch when the extension sends a link').pack(anchor='w',pady=(6,8))
         def enable_and_remember():
             if not self.bridge:
                 self.bridge=BrowserBridge(self.engine.data_dir)
             self.engine.save_startup_options(self.engine.startup_options()[0],True)
+            self.engine.browser_option('browser_wake',wake.get())
             update()
         refresh_checks = browser_rows(self, f, enable_and_remember)
-        for i,k in enumerate(('capture_setup','capture_switch','capture_choice'),1):
-            line=ttk.Frame(f); line.pack(fill='x',pady=5)
+        steps = (('Chọn Kết nối cạnh trình duyệt bạn dùng. VietFetch sẽ mở thư mục tiện ích.',
+                  'Mở trang tiện ích bên trên. Bật chế độ nhà phát triển và tải thư mục đã giải nén. Với Firefox, nạp tạm manifest.json sau mỗi lần mở lại.',
+                  'Bật Tự động bắt lượt tải trong tiện ích và cấp quyền. Tải lại trang YouTube để thấy nút Tải về.') if vi else
+                 ('Choose Connect to register and open the extension folder.',
+                  'Enable developer mode and load unpacked. On Firefox load manifest.json as a temporary add-on after every restart.',
+                  'Enable automatic capture in the extension and grant download permission. Reload YouTube to show the button.'))
+        for i,k in enumerate(steps,1):
+            line=ttk.Frame(f); line.pack(fill='x',pady=4)
             ttk.Label(line,text=str(i),width=3,foreground=self.c['primary'],font=('TkDefaultFont',11,'bold')).pack(side='left',anchor='n')
-            ttk.Label(line,text=self.t(k),wraplength=630,justify='left').pack(side='left')
+            ttk.Label(line,text=k,wraplength=630,justify='left').pack(side='left')
         def update():
             refresh_checks()
             status.configure(text=self.t('browser_on' if self.bridge else 'browser_off'),
@@ -1253,6 +1278,8 @@ class App:
             try:
                 if self.bridge:
                     self._stop_bridge()
+                    wake.set(False)
+                    self.engine.browser_option('browser_wake',False)
                     self.engine.save_startup_options(self.engine.startup_options()[0],False)
                 else:self.bridge=BrowserBridge(self.engine.data_dir)
                 update()
@@ -1260,6 +1287,9 @@ class App:
                 status.configure(text=self.t('browser_failed'),foreground=self.c['danger'],wraplength=300)
         row=ttk.Frame(f); row.pack(side='bottom',fill='x')
         ttk.Button(row,text=self.t('close'),command=w.destroy).pack(side='right')
+        from .integration import diagnostics
+        ttk.Button(row,text='Chẩn đoán kết nối' if vi else 'Diagnostics',
+                   command=lambda:diagnostics(self,w)).pack(side='left')
         action=ttk.Button(bar,style='Primary.TButton',command=toggle); action.pack(side='right')
         update()
         return w
@@ -1523,7 +1553,10 @@ class App:
             if not capture.pending(): return
         rules = self.engine.folder_rules()
         balance = tk.BooleanVar(value=False)
-        ttk.Checkbutton(f,text=self.t('balance'),variable=balance,style='Column.TCheckbutton').grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
+        balance_box=ttk.Checkbutton(f,text=self.t('balance'),variable=balance,style='Column.TCheckbutton')
+        balance_box.grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
+        from .quality_view import Quality
+        quality=w.quality=Quality(self,f,vals['url'],options,balance_box)
         allow = tk.BooleanVar(value=False)
         duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow,style='Column.TCheckbutton')
         def warn(*args):
@@ -1595,7 +1628,7 @@ class App:
                     if category_dir(root, Path(dest).name, create=True, url=url, rules=rules) != Path(dest).parent:
                         raise DownloadError('Choose an existing destination folder.')
                 def add():
-                    return self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start,balance=balance.get())
+                    return self.engine.add(url,dest,connections,vals['checksum'].get(),limit,start=start,balance=balance.get(),video_height=quality.height)
                 id = capture.commit(add) if capture else add()
                 if id is None:
                     w.destroy()
@@ -1682,12 +1715,28 @@ class App:
         check()
 
 def main():
-    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en')); parser.add_argument('--theme',choices=('light','dark')); parser.add_argument('--smoke-test',type=Path,help='Kiểm tra giao diện trong môi trường riêng và tạo báo cáo JSON mới.'); args=parser.parse_args()
+    parser=argparse.ArgumentParser(prog='VietFetch'); parser.add_argument('--browser-wake',action='store_true',help=argparse.SUPPRESS); parser.add_argument('--data-dir',type=Path,default=app_data()); parser.add_argument('--lang',choices=('vi','en')); parser.add_argument('--theme',choices=('light','dark')); parser.add_argument('--smoke-test',type=Path,help='Kiểm tra giao diện trong môi trường riêng và tạo báo cáo JSON mới.'); args=parser.parse_args()
     if args.smoke_test is not None:
         from .smoke import run
         return run(args.smoke_test)
+    if args.browser_wake:
+        from .wake import enabled
+        if not enabled(args.data_dir):
+            return 1
     root=tk.Tk()
+    if args.browser_wake:
+        root.withdraw()
     try:engine=Engine(args.data_dir)
-    except (DownloadError,OSError) as e:messagebox.showerror('VietFetch',diagnostic(e, args.lang or 'vi'),parent=root);root.destroy();return 1
+    except (DownloadError,OSError) as e:
+        if not args.browser_wake:
+            messagebox.showerror('VietFetch',diagnostic(e,args.lang or 'vi'),parent=root)
+        root.destroy()
+        return 1
     lang, theme = engine.appearance()
-    App(root,engine,args.lang or lang,args.theme or theme); root.mainloop();return 0
+    app=App(root,engine,args.lang or lang,args.theme or theme)
+    if args.browser_wake:
+        root.deiconify()
+    elif getattr(sys,'frozen',False) and not engine.browser_option('guide_rc4'):
+        root.after_idle(lambda:app.browser_dialog(welcome=True) if not app.modal_open() else None)
+    root.mainloop()
+    return 0

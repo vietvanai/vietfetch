@@ -48,6 +48,17 @@ def run(report):
                             raise RuntimeError('Missing YouTube support')
                     import_module('yt_dlp_ejs')
                     checks.append('youtube_module')
+                    import subprocess
+                    from .video import converter
+                    ffmpeg=converter()
+                    if not ffmpeg:
+                        raise RuntimeError('Missing FFmpeg')
+                    subprocess.run([ffmpeg,'-v','error','-f','lavfi','-i','color=size=96x64:rate=10',
+                                    '-f','lavfi','-i','anullsrc','-t','0.3','-c:v','mpeg4','-c:a','aac',
+                                    str(folder/'mux.mp4')],timeout=15,check=True,capture_output=True)
+                    subprocess.run([ffmpeg,'-v','error','-i',str(folder/'mux.mp4'),'-map','0:v:0',
+                                    '-map','0:a:0','-f','null','-'],timeout=15,check=True,capture_output=True)
+                    checks.append('ffmpeg_video_and_audio')
                     target = folder/'pip.json'
                     win = app.add_dialog(initial_url='https://pypi.org/pypi/pip/24.0/json')
                     widgets = win.winfo_children()[0].winfo_children()

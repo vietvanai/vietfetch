@@ -158,3 +158,31 @@ if (toggle && chrome.permissions) {
     }
   });
 }
+
+// Grant access to a single website only, from a direct user gesture.
+const siteButton=document.getElementById('media-site');
+if (siteButton && chrome.permissions?.getAll) {
+  chrome.tabs.query({active:true,currentWindow:true},tabs=>{
+    const tab=tabs?.[0];
+    if (!tab?.url || tab.incognito) return;
+    const u=new URL(tab.url);
+    if(!['http:','https:'].includes(u.protocol) || /(^|\.)youtube\.com$/i.test(u.hostname)) return;
+    const grant={origins:[u.protocol+'//'+u.hostname+'/*']};
+    function draw(on){
+      siteButton.hidden=false;
+      siteButton.disabled=false;
+      siteButton.textContent=(on?'Tắt':'Bật')+' nút tải video, âm thanh trên '+u.hostname;
+      siteButton.onclick=()=>{
+        siteButton.disabled=true;
+        chrome.permissions[on?'remove':'request'](grant,ok=>{
+          if(chrome.runtime.lastError || !ok) { draw(on); return; }
+          draw(!on);
+          if(on) chrome.tabs.sendMessage(tab.id,{action:'stopMedia'},()=>void chrome.runtime.lastError);
+          else if(chrome.scripting) chrome.scripting.executeScript({target:{tabId:tab.id},files:['media.js']});
+          else chrome.tabs.executeScript(tab.id,{file:'media.js'});
+        });
+      };
+    }
+    chrome.permissions.contains(grant,draw);
+  });
+}

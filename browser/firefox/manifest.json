@@ -10,7 +10,9 @@
     "activeTab"
   ],
   "optional_permissions": [
-    "downloads"
+    "downloads",
+    "https://*/*",
+    "http://*/*"
   ],
   "icons": {
     "16": "icons/icon-16.png",

@@ -85,6 +85,8 @@ VI = {'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL 
  'VietFetch is closing.': 'VietFetch đang đóng.'}
 
 VI.update({
+    'Could not combine video and audio.': 'Không thể ghép hình và tiếng. Kiểm tra dung lượng trống và thành phần FFmpeg.',
+    'Invalid video height.': 'Độ phân giải không hợp lệ.',
     'YouTube requests sign-in. Use its official download option. VietFetch does not read browser cookies.': 'YouTube yêu cầu đăng nhập. Hãy dùng tùy chọn tải chính thức của YouTube. VietFetch không đọc cookie trình duyệt.',
     'Public MP4 with audio unavailable. Check the video or use the official download option.': 'Không lấy được MP4 công khai có âm thanh. Kiểm tra video hoặc dùng tùy chọn tải chính thức.',
     'Video support missing. Reinstall the full VietFetch package.': 'Thiếu thành phần video. Cài lại bộ VietFetch đầy đủ.',

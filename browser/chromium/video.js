@@ -8,9 +8,9 @@
   const button = document.createElement('button');
   button.type = 'button';
   button.style.cssText = 'display:flex;align-items:center;gap:8px;background:#006c62;color:#fff;font:600 14px/20px system-ui,sans-serif;border:1px solid #ffffff60;border-radius:9px;padding:8px 13px;cursor:pointer;box-shadow:0 2px 10px #0005';
-  const label = '↓  Tải về · VietFetch';
+  const label = '↓  Tải về · VietFetch   ›';
   button.textContent = label;
-  button.title = 'Gửi video này đến VietFetch để xác nhận tải';
+  button.title = 'Chọn chất lượng và nơi lưu trong VietFetch';
   button.setAttribute('aria-live','polite');
   shadow.appendChild(button);
   let active, timer;
@@ -67,7 +67,7 @@
     if (!e.isTrusted || !active || current() !== active || button.disabled) return;
     const id = active;
     button.disabled = true;
-    button.textContent = 'Đang gửi…';
+    button.textContent = 'Đang mở VietFetch…';
     function show(ok) {
       if (active !== id) return;
       button.textContent = ok ? '✓  Xác nhận trong VietFetch' : 'Mở VietFetch → Trình duyệt → Kết nối';
