@@ -1076,7 +1076,8 @@ class Engine:
                     last=n
             part = video.download(key,work,report,stop,row["video_height"])
             size = part.stat().st_size
-            report(size,size)
+            if not last:
+                report(size,size)
             info = Probe(size,None,False,info.identity)
             parts = [part]
         elif mode == 'ranged':

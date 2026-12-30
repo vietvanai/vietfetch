@@ -60,6 +60,13 @@ for (const kind of ['chromium','firefox']) {
   video(720,'https://www.youtube.com/watch?v=VfDemo54321');
   assert.deepEqual(JSON.parse(JSON.stringify(offers)),[
     {v:1,action:'offer',url:watch,height:720},{v:1,action:'offer',url:watch}]);
+  offers.length=0;
+  const lookup=(url,frameId=0,incognito=false)=>chrome.runtime.onMessage.fire(
+      {action:'video_info',id,url:'ignored'},{id:'test',frameId,tab:{url,incognito}},()=>{});
+  lookup(watch+'&list=private');
+  lookup(watch,1);lookup(watch,0,true);lookup(watch.replace('www.youtube.com','example.com'));
+  lookup(watch.replace(id,'VfDemo54321'));
+  assert.deepEqual(JSON.parse(JSON.stringify(offers)),[{v:1,action:'video_info',id}]);
   const rules = vm.runInContext('captureRules',context);
   let seq = 0;
   function tick() {
@@ -234,4 +241,81 @@ for (const kind of ['chromium','firefox']) {
   chrome.permissions.onRemoved.fire({permissions:['downloads']});
   assert.equal(box.checked,false);
   console.log(kind,'capture switch OK');
+}
+
+// Exercise the content script without a network or a user profile. The full
+// browser suite separately checks pointer placement and the native host.
+for (const family of ['chromium','firefox']) {
+  class Element {
+    constructor(){
+      this.children=[]; this.style={}; this.dataset={}; this.attrs={}; this.events={};
+      this.offsetWidth=240; this.offsetHeight=40;this.classList={contains:()=>false};
+    }
+    attachShadow(){return this.shadow=new Element();}
+    setAttribute(name,value){this.attrs[name]=value;}
+    append(...nodes){for (const node of nodes) this.appendChild(node);}
+    appendChild(node){this.children.push(node);if(typeof node==='object')node.parentNode=this;}
+    replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+    addEventListener(key,fn){(this.events[key]??=[]).push(fn);}
+    fire(key,attrs={}){
+      for(const fn of this.events[key]||[])fn({isTrusted:true,target:this,currentTarget:this,
+        stopPropagation(){},preventDefault(){},...attrs});
+    }
+    focus(){focused=this;}
+    remove(){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}
+    set textContent(value){this.text=value;this.children=[];}
+    get textContent(){return this.text;}
+  }
+  const document=new Element(),win=new Element(),messages=[],callbacks=[],saved=[];
+  let focused,ad=false;
+  const chrome={storage:{local:{get(k,fn){fn({videoHeight:720});},set(v,fn){saved.push(v.videoHeight);fn();}}},
+    runtime:{sendMessage(m,fn){messages.push(m);callbacks.push(fn);}}};
+  document.body=new Element();
+  document.createElement=document.createElementNS=()=>new Element();
+  document.querySelectorAll=()=>[];
+  document.querySelector=selector=>ad&&selector.includes('.ad-showing')?new Element():null;
+  win.top=win;
+  const location={href:'https://www.youtube.com/watch?v=VfDemo12345'};
+  const ctx={chrome,window:win,self:win,document,location,URL,innerWidth:360,innerHeight:640,
+             MutationObserver:class {observe(){}disconnect(){}},queueMicrotask,
+             setInterval(){},clearTimeout(){},setTimeout(){}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','browser',family,'video.js'),'utf8'),ctx);
+  assert.equal(document.body.children.length,1);
+  const host=document.body.children[0], [,bar,menu]=host.shadow.children;
+  const [download,toggle]=bar.children, [,grid,note,query]=menu.children;
+  const go=url=>{location.href='https://www.youtube.com'+url;document.fire('yt-navigate-finish');};
+  toggle.fire('click');
+  assert.equal(focused,grid.children[4]);
+  query.fire('click',{isTrusted:false});
+  assert.equal(messages.length,0);
+  query.fire('click');query.fire('click');
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].action,'video_info');
+  assert.equal(messages[0].id,'VfDemo12345');
+  go('/shorts/VfDemo54321');
+  callbacks.shift()({code:'formats',variants:[{height:360,size:500}]});
+  assert.equal(grid.children[4].disabled,false);
+  assert.equal(menu.hidden,true);
+  toggle.fire('click');query.fire('click');
+  callbacks.shift()({code:'sign_in'});
+  assert.match(note.textContent,/xác minh/);
+  query.fire('click');
+  callbacks.shift()({code:'formats',variants:[{height:1080,size:52428800},{height:360,size:null}]});
+  assert.equal(grid.children[4].disabled,true);
+  assert.equal(grid.children[3].children[0].textContent,'≈ 50 MiB');
+  assert.equal(grid.children[6].children[0].textContent,'Chưa rõ');
+  assert.equal(saved.length,0);
+  download.fire('click');
+  assert.equal(messages.length,3);
+  grid.children[6].fire('click');
+  assert.deepEqual(saved,[360]);
+  download.fire('click');
+  assert.deepEqual({...messages[3]},{action:'video',height:360,id:'VfDemo54321'});
+  go('/feed/subscriptions');
+  assert.equal(document.body.children.length,0);
+  ad=true;go('/watch?v=VfDemo12345');
+  assert.equal(document.body.children.length,0);
+  ad=false;go('/watch?v=VfDemo12345');
+  assert.equal(document.body.children.length,1);
+  console.log(family,'video fallback, trusted lookup, stale result, quality and handoff OK');
 }

@@ -95,6 +95,14 @@ def _public(f):
     return f.get('protocol') in ('https','m3u8_native')
 
 
+def resolution(f):
+    """Match the short edge on portrait videos, e.g. 720x1280 is 720p."""
+    h,w=f.get('height'),f.get('width')
+    if type(h) is not int or h<=0:
+        return 0
+    return min(h,w) if type(w) is int and w>0 else h
+
+
 def plans(formats, merge):
     """yt-dlp orders formats from least to most preferred. Never return a silent stream."""
     public=[f for f in formats if _public(f)]
@@ -103,7 +111,7 @@ def plans(formats, merge):
     companion=next((f for f in reversed(audio) if f['ext']=='m4a'),audio[-1] if audio else None)
     choices={}
     for f in public:
-        height=f.get('height')
+        height=resolution(f)
         if type(height) is not int or not 0<height<=2160 or f.get('vcodec') in (None,'none'):
             continue
         # VP9 picture-only tracks can be remuxed to MP4 locally with AAC audio.
@@ -132,11 +140,11 @@ def variants(formats,merge):
     for pair in plans(formats,merge):
         sizes=[f.get('filesize') or f.get('filesize_approx') for f in pair]
         size=int(sum(sizes)) if all(isinstance(x,(int,float)) and x>0 for x in sizes) else None
-        result.append(Variant(pair[0]['height'],size,len(pair)>1))
+        result.append(Variant(resolution(pair[0]),size,len(pair)>1))
     return tuple(result)
 
 
-def selection(height,merge):
+def selection(height,merge,selected=None):
     if height and height not in HEIGHTS:
         raise ValueError('Invalid video height.')
     def choose(ctx):
@@ -144,8 +152,10 @@ def selection(height,merge):
         choices=plans(ctx['formats'],merge)
         for pair in choices:
             primary=pair[0]
-            if height and primary['height']>height:
+            if height and resolution(primary)>height:
                 continue
+            if selected:
+                selected(pair)
             if len(pair)==1:
                 yield primary
             else:
@@ -262,16 +272,26 @@ def download(key,work,progress,stop,height=0):
         raise DownloadError('Unsafe partial file.')
     merged = converter()
     received = {}
+    expected = None
+    def selected(pair):
+        nonlocal expected
+        sizes = [stream.get('filesize') for stream in pair]
+        expected = sum(sizes) if all(type(n) is int and n > 0 for n in sizes) else None
+
     def hook(data):
         if stop.is_set():
             raise Paused()
         if data.get('status') in ('downloading','finished'):
             stream = data.get('filename') or ''
             received[stream] = max(received.get(stream,0),data.get('downloaded_bytes') or 0)
-            progress(sum(received.values()),data.get('total_bytes') if not merged else None)
+            done = sum(received.values())
+            # Count the two network streams together. Never use the first
+            # stream's total or charge a remuxed output as a second download.
+            total = expected if merged else data.get('total_bytes')
+            progress(done, total if total and done <= total else None)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         path = Path(tmp)/'video.mp4'
-        options = dict(format=selection(height,bool(merged)),merge_output_format='mp4',
+        options = dict(format=selection(height,bool(merged),selected),merge_output_format='mp4',
                        ffmpeg_location=merged,overwrites=False,allow_unplayable_formats=False,
                        outtmpl=str(path).replace('%','%%'),noplaylist=True,quiet=True,no_warnings=True,
                        logger=Quiet(),cachedir=False,js_runtimes=runtimes,progress_hooks=[hook],

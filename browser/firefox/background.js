@@ -193,7 +193,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     });
     return true;
   }
-  if (message?.action === 'video') {
+  if (message?.action === 'video' || message?.action === 'video_info') {
     // Derive the one permitted URL from the sending tab, never from page data.
     if (sender.frameId !== 0 || sender.tab?.incognito || !sender.tab) return;
     let url;
@@ -202,6 +202,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const id = url.pathname === '/watch' ? url.searchParams.get('v') :
         url.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})\/?$/)?.[1];
     if (!/^[\w-]{11}$/.test(id || '') || id !== message.id) return;
+    if (message.action === 'video_info') {
+      chrome.runtime.sendNativeMessage(HOST,{v:1,action:'video_info',id},reply => {
+        if (chrome.runtime.lastError || !reply) return respond({code:'unavailable'});
+        respond({code:reply.code, variants:reply.variants});
+      });
+      return true;
+    }
     const offer={v:1,action:'offer',url:'https://www.youtube.com/watch?v='+id};
     if (message.height!==undefined && message.height!==0) {
       if (![144,240,360,480,720,1080,1440,2160].includes(message.height)) return;

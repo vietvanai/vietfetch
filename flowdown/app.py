@@ -426,7 +426,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC6", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC7", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -1619,6 +1619,10 @@ class App:
         def submit(start):
             try:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
+                if start and quality.key and quality.lookup is not None:
+                    quality.hint.configure(text='Vui lòng chờ kết quả kiểm tra video.' if self.lang=='vi'
+                                          else 'Please wait for the video check to finish.')
+                    return
                 if start and quality.key and quality.blocker:
                     quality.show_blocker()
                     return

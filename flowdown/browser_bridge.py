@@ -76,6 +76,10 @@ def request(value):
     action = value.get('action')
     if action == 'ping' and set(value) == {'v', 'action'}:
         return value
+    if action == 'video_info' and set(value) == {'v', 'action', 'id'}:
+        if type(value['id']) is not str or not re.fullmatch(r'[a-zA-Z0-9_-]{11}', value['id']):
+            raise ValueError('Invalid video ID')
+        return dict(value)
     if action == 'capture' and set(value) == {'v','action','url','name'}:
         name = value['name']
         if (type(name) is not str or len(name) > 160 or '/' in name or '\\' in name
@@ -176,6 +180,55 @@ def read_ipc(conn, family, timeout):
         return exact(size)
 
 
+# Only public quality metadata may leave the desktop. Never forward an
+# extractor dictionary, title, media URL or third-party error to the page.
+VIDEO_CODES = ('sign_in','protected','private','gone','live','network','refused',
+               'missing','no_formats','busy','disabled','unavailable','invalid_request')
+
+
+def video_reply(result):
+    if type(result) is not dict:
+        return response('unavailable')
+    code = result.get('code')
+    if code in VIDEO_CODES:
+        return response(code)
+    rows = result.get('variants')
+    if code != 'formats' or type(rows) is not list or not 1 <= len(rows) <= 8:
+        return response('unavailable')
+    clean = []
+    previous = 2161
+    for row in rows:
+        if type(row) is not dict:
+            return response('unavailable')
+        h, size = row.get('height'), row.get('size')
+        if type(h) is not int or not 0 < h < previous or (
+                size is not None and (type(size) is not int or not 0 < size < 2**53)):
+            return response('unavailable')
+        clean.append({'height': h, 'size': size})
+        previous = h
+    return {'ok':True, 'code':'formats', 'variants':clean}
+
+
+def lookup_video(key):
+    from . import video
+    try:
+        info = video.inspect_video(key)
+        # One best match per selectable ceiling, including non-standard heights.
+        rows = []
+        for limit in reversed(video.HEIGHTS):
+            variant = next((v for v in info.variants if v.height <= limit), None)
+            if variant and (not rows or rows[-1]['height'] != variant.height):
+                rows.append({'height':variant.height, 'size':variant.size})
+        return video_reply({'code':'formats','variants':rows}) if rows else response('no_formats')
+    except DownloadError as exc:
+        return response({video.SIGN_IN:'sign_in',video.PROTECTED:'protected',
+                         video.PRIVATE:'private',video.GONE:'gone',video.LIVE:'live',
+                         video.NETWORK:'network',video.REFUSED:'refused',video.MISSING:'missing'
+                        }.get(str(exc),'no_formats'))
+    except Exception:
+        return response('no_formats')
+
+
 def forward(data_dir, message, *, browser_input=None):
     """Called by one-shot browser host. All errors map to secret-free codes."""
     try:
@@ -186,7 +239,7 @@ def forward(data_dir, message, *, browser_input=None):
         d = _descriptor(data_dir)
         with Client(d['address'], family=d['family']) as conn:
             conn.send_bytes(encode({'token': d['token'], 'request': message}))
-            timeout = 100 if message['action'] == 'capture' else 2
+            timeout = {'capture':100, 'video_info':45}.get(message['action'], 2)
             if browser_input is not None and message['action'] == 'capture':
                 # One request per port. EOF or extra input invalidates the offer.
                 # Closing this IPC connection also dismisses the desktop prompt.
@@ -197,6 +250,8 @@ def forward(data_dir, message, *, browser_input=None):
                     return response('declined')
                 timeout = 2
             result = decode(read_ipc(conn, d['family'], timeout))
+            if message['action'] == 'video_info':
+                return video_reply(result)
             if type(result) is not dict or result.get('code') not in ('accepted', 'declined', 'ready', 'queued', 'busy', 'disabled', 'invalid_request', 'unauthorized'):
                 return response('unavailable')
             return response(result['code'])
@@ -230,11 +285,17 @@ class Capture:
             return key
 
 
+@dataclass(frozen=True)
+class VideoLookup:
+    key: str
+
+
 class BrowserBridge:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
         self.inbox = queue.Queue(MAX_PENDING)
         self.slots = threading.BoundedSemaphore(MAX_PENDING)
+        self.lookups = threading.BoundedSemaphore(2)
         self.stop = threading.Event()
         self.token = secrets.token_hex(32)
         self.temp = None
@@ -271,7 +332,17 @@ class BrowserBridge:
                     break
                 value = decode(read_ipc(conn,self.family,1))
                 result = self._handle(value)
-                if isinstance(result, Capture):
+                if isinstance(result, VideoLookup):
+                    if not self.lookups.acquire(blocking=False):
+                        conn.send_bytes(encode(response('busy')))
+                    else:
+                        try:
+                            threading.Thread(target=self._lookup, args=(conn,result.key), daemon=True).start()
+                            delegated = True
+                        except RuntimeError:
+                            self.lookups.release()
+                            conn.send_bytes(encode(response('busy')))
+                elif isinstance(result, Capture):
                     thread = threading.Thread(target=self._wait_capture, args=(conn,result), daemon=True)
                     thread.start()
                     delegated = True
@@ -287,6 +358,18 @@ class BrowserBridge:
             finally:
                 if not delegated:
                     conn.close()
+
+    def _lookup(self, conn, key):
+        try:
+            if not self.stop.is_set():
+                result = lookup_video(key)
+                if not self.stop.is_set():
+                    conn.send_bytes(encode(result))
+        except (OSError, EOFError, ValueError):
+            pass
+        finally:
+            conn.close()
+            self.lookups.release()
 
     def _wait_capture(self, conn, item):
         try:
@@ -315,6 +398,8 @@ class BrowserBridge:
             return response('invalid_request')
         if msg['action'] == 'ping':
             return response('ready')
+        if msg['action'] == 'video_info':
+            return VideoLookup(msg['id'])
         if msg['action'] == 'capture':
             if not self.slots.acquire(blocking=False):
                 return response('busy')

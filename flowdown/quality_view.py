@@ -37,7 +37,14 @@ class Quality:
     def fill(self,heights):
         self.values=[0,*heights]
         labels=['Tự động · Tốt nhất' if self.vi else 'Auto · Best available']
-        labels.extend(('Tối đa ' if self.vi else 'Up to ')+str(h)+'p' for h in self.values[1:])
+        for h in self.values[1:]:
+            label=('Tối đa ' if self.vi else 'Up to ')+str(h)+'p'
+            if self.info:
+                from .app import human
+                item=next((v for v in self.info.variants if v.height<=h),None)
+                if item and item.size:
+                    label+='  ·  ≈ '+human(item.size)
+            labels.append(label)
         self.choices.configure(values=labels)
         self.choices.current(0)
 
@@ -102,6 +109,9 @@ class Quality:
         self.info=None
         self.blocker=None
         if isinstance(result,Exception):
+            previous=self.height
+            self.fill(reversed(video.HEIGHTS))
+            self.choices.current(self.values.index(previous))
             self.blocker=str(result)
             self.heading.configure(text='Chưa thể tải video' if self.vi else 'Video unavailable')
             self.inspect.configure(text='Thử lại' if self.vi else 'Retry')

@@ -35,7 +35,7 @@ def start_if_needed(data,message):
         valid=request(message)
     except (DownloadError,ValueError,TypeError):
         return
-    if valid['action'] not in ('offer','capture','offer_many') or not enabled(data):
+    if valid['action'] not in ('offer','capture','offer_many','video_info') or not enabled(data):
         return
     ping={'v':1,'action':'ping'}
     if forward(data,ping)['code']!='unavailable':

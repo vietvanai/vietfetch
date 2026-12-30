@@ -117,12 +117,72 @@ def verify_video(page,app,engine):
     overlay.wait_for(state='visible')
     player.wait_for_timeout(700)
     player.screenshot(path='screens/VietFetch-YouTube720.png')
+    from flowdown import video
+    from unittest.mock import patch
+    from threading import Event
+    from flowdown.engine import DownloadError
+    # Hide the player during a simulated navigation. No detached or duplicated buttons.
+    player.evaluate("""document.getElementById('movie_player').style.display='none';
+                      document.dispatchEvent(new Event('yt-navigate-finish'))""")
+    overlay.wait_for(state='visible')
+    assert overlay.count()==1
+    overlay.screenshot(path='screens/VietFetch-YouTubeFallback.png')
+    player.evaluate("""document.getElementById('movie_player').style.display='block';
+                      document.dispatchEvent(new Event('yt-navigate-finish'))""")
+    opened=Event()
+    results=video.Inspection('Fixture only',tuple(video.Variant(h,n,True) for h,n in
+        [(1080,103811722),(720,55222221),(480,28202555),(360,14071123)]))
+    def inspect(key):
+        if key!='VfDemo54321':
+            raise ValueError('Incorrect video ID')
+        opened.set()
+        return results
+    overlay.click(position={'x':overlay.bounding_box()['width']-20,'y':18})
+    def check_now():
+        box=overlay.bounding_box()
+        assert box['height']>200,box
+        overlay.click(position={'x':118,'y':box['height']-34})
+        assert opened.wait(12), 'No video lookup received through the packaged host'
+        player.wait_for_timeout(750)
+        assert not engine.list() and app.bridge.inbox.empty()
+        opened.clear()
+    with patch.object(video,'inspect_video',side_effect=inspect):
+        check_now()
+    assert overlay.bounding_box()['height']>300
+    player.screenshot(path='screens/VietFetch-YouTubeFormats.png')
+    def restricted(key):
+        opened.set()
+        raise DownloadError(video.SIGN_IN)
+    with patch.object(video,'inspect_video',side_effect=restricted):
+        check_now()
+    overlay.screenshot(path='screens/VietFetch-YouTubeSignIn.png')
+    # A late result for the preceding video must not disable the saved
+    # 720p choice on the next video. Also exercise a non-video page.
+    release=Event()
+    def delayed(key):
+        opened.set()
+        release.wait(10)
+        return video.Inspection('Stale',(video.Variant(360,None,False),))
+    with patch.object(video,'inspect_video',side_effect=delayed):
+        try:
+            box=overlay.bounding_box()
+            overlay.click(position={'x':118,'y':box['height']-34})
+            assert opened.wait(12)
+            player.evaluate("history.pushState({}, '', '/feed/subscriptions'); document.dispatchEvent(new Event('yt-navigate-finish'))")
+            overlay.wait_for(state='detached',timeout=5000)
+            player.evaluate("history.pushState({}, '', '/shorts/VfDemo12345'); document.dispatchEvent(new Event('yt-navigate-finish'))")
+            overlay.wait_for(state='visible')
+        finally:
+            release.set()
+    player.wait_for_timeout(600)
+    assert overlay.bounding_box()['height']<80
+    print('PASS: video sizes and sign-in status through native host without creating downloads',flush=True)
     overlay.click(position={'x':32,'y':18})
     wait_gui(app.root,lambda:dialog(app.root,'Review browser link'),'video review')
     review=dialog(app.root,'Review browser link')
     fields=[w for w in descendants(review) if type(w) is ttk.Entry]
-    assert fields[0].get()=='https://www.youtube.com/watch?v=VfDemo54321',fields[0].get()
-    assert fields[1].get().endswith('YouTube-VfDemo54321.mp4')
+    assert fields[0].get()=='https://www.youtube.com/watch?v=VfDemo12345',fields[0].get()
+    assert fields[1].get().endswith('YouTube-VfDemo12345.mp4')
     assert review.quality.height==720,review.quality.height
     print('PASS: selected 720p persisted across reload and reached review via native host',flush=True)
     review.quality.choices.current(2)
