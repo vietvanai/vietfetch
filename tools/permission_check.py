@@ -17,7 +17,7 @@ from tools.register_browser import extension_id
 def respond(folder, grant, match='download'):
     # Only interact with the native Chrome prompt shown by our own test extension.
     image = folder/'dialog.png'
-    time.sleep(1)
+    time.sleep(2)
     subprocess.run(['scrot', '-o', str(image)], check=True)
     output = subprocess.check_output(['tesseract', str(image), 'stdout', '--psm', '11', 'tsv'], text=True)
     words = list(csv.DictReader(io.StringIO(output), delimiter='\t', quoting=csv.QUOTE_NONE))
@@ -37,7 +37,6 @@ def check_media(ctx, popup, tmp, bridge, port):
     # Only allow the disposable loopback fixture. Leave the extension unmodified.
     base=f'http://127.0.0.1:{port}'
     view=ctx.new_page()
-    view.set_viewport_size(dict(width=800,height=490))
     out=Path('media-screens')
     out.mkdir(exist_ok=True)
     def route(r):
@@ -64,6 +63,7 @@ def check_media(ctx, popup, tmp, bridge, port):
     popup.wait_for_function('window.granted === true')
     popup.wait_for_function("async () => (await chrome.scripting.getRegisteredContentScripts()).some(s=>s.id==='vf-approved-media')")
     view.bring_to_front()
+    view.set_viewport_size(dict(width=800,height=490))
     for name, path, src in [('Video','movie','mau.webm'),('Audio','sound','mau.wav')]:
         view.goto(base+'/media/'+path)
         overlay.wait_for(state='visible',timeout=8000)
