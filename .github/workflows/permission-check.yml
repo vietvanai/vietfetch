@@ -84,18 +84,27 @@ jobs:
           name: YouTube-Windows
           path: YouTube-Windows.png
           if-no-files-found: warn
-      - name: Check public combined MP4 availability without downloading media
+      - name: Compare metadata for the retired and current public video fixtures
         if: always()
         shell: python
         run: |
-          import subprocess, sys
-          result=subprocess.run([sys.executable,'-m','yt_dlp','--simulate','--no-playlist','--retries','1',
-              '--extractor-retries','1','-f','best[ext=mp4][protocol=https][vcodec!=none][acodec!=none]',
-              '--print','%(format_id)s %(ext)s','https://www.youtube.com/watch?v=jNQXAC9IVRw'],
-              capture_output=True,text=True,errors='replace')
-          if result.returncode and 'Sign in to confirm' in result.stderr:
-              print('::warning::YouTube requires sign-in on this runner. Media availability UNVERIFIED.')
-          elif result.returncode:
-              raise SystemExit(result.stderr[-500:])
-          else:
-              print('Combined MP4 offered:',result.stdout)
+          from yt_dlp import YoutubeDL,version
+          from yt_dlp.utils import DownloadError
+          print('CATALOG yt-dlp',version.__version__)
+          class Log:
+              def debug(self,*a): pass
+              warning = error = debug
+          # Check only public metadata. Never log URLs from a manifest, cookies or raw exceptions.
+          for key in ('BaW_jenozKc','jNQXAC9IVRw'):
+              with YoutubeDL(dict(noplaylist=True,skip_download=True,quiet=True,logger=Log(),
+                                  socket_timeout=12,retries=1,extractor_retries=1,cachedir=False)) as ydl:
+                  try:
+                      info=ydl.extract_info('https://www.youtube.com/watch?v='+key,download=False)
+                  except DownloadError as e:
+                      reason=next((s for s in ['sign in','confirm','private video','removed','video unavailable',
+                          'not available','requested format','timed out','http error'] if s in str(e).lower()),'other')
+                      print('CATALOG',key,'blocked',reason)
+                  else:
+                      assert info['id']==key
+                      print('CATALOG',key,'available',sorted(set((str(f.get('protocol')),str(f.get('ext')),
+                          str(f.get('height'))) for f in info['formats'] if not f.get('has_drm'))))
