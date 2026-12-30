@@ -14,7 +14,7 @@ from browser_check import BrowserBridge, DATA, FixtureServer, Handler, ROOT, wai
 from tools.register_browser import extension_id
 
 
-def respond(folder, grant):
+def respond(folder, grant, match='download'):
     # Only interact with the native Chrome prompt shown by our own test extension.
     image = folder/'dialog.png'
     time.sleep(1)
@@ -23,7 +23,7 @@ def respond(folder, grant):
     words = list(csv.DictReader(io.StringIO(output), delimiter='\t', quoting=csv.QUOTE_NONE))
     labels = ' '.join(w['text'] for w in words if w['text'])
     print('Dialog:', labels[:500])
-    assert 'download' in labels.lower() and 'VietFetch' in labels
+    assert match in labels.lower() and 'VietFetch' in labels
     if not grant:
         subprocess.run(['xdotool','key','Escape'], check=True)
         return
@@ -31,6 +31,62 @@ def respond(folder, grant):
     x = int(button['left']) + int(button['width'])//2
     y = int(button['top']) + int(button['height'])//2
     subprocess.run(['xdotool','mousemove',str(x),str(y),'click','1'], check=True)
+
+
+def check_media(ctx, popup, tmp, bridge, port):
+    # Only allow the disposable loopback fixture. Leave the extension unmodified.
+    base=f'http://127.0.0.1:{port}'
+    view=ctx.new_page()
+    view.set_viewport_size(dict(width=800,height=490))
+    out=Path('media-screens')
+    out.mkdir(exist_ok=True)
+    def route(r):
+        tag='audio' if r.request.url.endswith('/sound') else 'video'
+        src='mau.wav' if tag=='audio' else 'mau.webm'
+        page=f"""<!doctype html><html lang="vi"><meta charset="utf-8">
+        <style>body{{background:#f0f5f6;color:#153344;margin:34px 50px;font:15px system-ui}}
+        h1{{font-size:24px;line-height:1.3;margin:7px 0 20px}}small{{color:#007469;font-weight:700}}
+        section{{position:relative;background:linear-gradient(125deg,#203147,#03685c);height:332px;border-radius:14px;color:white}}
+        video{{width:100%;height:100%;display:block}} audio{{width:88%;margin:196px 6% 0}}
+        section span{{position:absolute;top:27%;left:0;width:100%;text-align:center;font-size:22px}}</style>
+        <small>VIETFETCH &nbsp; / &nbsp; TRANG KIỂM THỬ CỤC BỘ</small><h1>Nguồn {'âm thanh' if tag=='audio' else 'video'} trực tiếp</h1>
+        <section><{tag} src="/{src}" controls preload="none"></{tag}><span>{src}</span></section></html>"""
+        r.fulfill(content_type='text/html',body=page)
+    view.route(base+'/media/*',route)
+    view.goto(base+'/media/movie')
+    overlay=view.locator('[data-vietfetch=media]')
+    assert overlay.count()==0
+    popup.bring_to_front()
+    popup.evaluate("""() => {
+        chrome.permissions.request({origins:['http://127.0.0.1/*']}, ok=>window.granted=ok);
+    }""")
+    respond(tmp,True,'127')
+    popup.wait_for_function('window.granted === true')
+    popup.wait_for_function("async () => (await chrome.scripting.getRegisteredContentScripts()).some(s=>s.id==='vf-approved-media')")
+    view.bring_to_front()
+    for name, path, src in [('Video','movie','mau.webm'),('Audio','sound','mau.wav')]:
+        view.goto(base+'/media/'+path)
+        overlay.wait_for(state='visible',timeout=8000)
+        view.screenshot(path=out/f'VietFetch-{name}.png')
+        overlay.click()
+        assert wait_for(bridge.take,'No direct media request',8)==base+'/'+src
+    popup.reload()
+    site=popup.locator('#media-site')
+    expect(site).to_contain_text('Tắt nút tải')
+    expect(popup.locator('#result')).to_contain_text('Đã tìm thấy 1')
+    popup.bring_to_front()
+    popup.locator('#check').click()
+    expect(popup.locator('#status')).to_contain_text('Đã kết nối')
+    popup.locator('body').screenshot(path=out/'VietFetch-MediaSite.png')
+    site.click()
+    expect(site).to_contain_text('Bật nút tải')
+    popup.wait_for_function("async () => !(await chrome.scripting.getRegisteredContentScripts()).some(s=>s.id==='vf-approved-media')")
+    view.bring_to_front()
+    view.reload()
+    view.wait_for_timeout(1250)
+    assert overlay.count()==0
+    view.close()
+    print('PASS: opt-in, direct video and audio handoff, discovery and revocation')
 
 
 def run(tmp, stack):
@@ -121,6 +177,7 @@ def run(tmp, stack):
     check(False)
     download('manual', False)
     print('PASS: deny, grant, persistence, busy guard, removal and fallback')
+    check_media(ctx,popup,tmp,bridge,server.server_port)
 
 
 if __name__ == '__main__':

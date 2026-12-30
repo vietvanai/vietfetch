@@ -28,6 +28,12 @@ jobs:
           python -m playwright install --no-shell chromium
       - name: Test the unmodified extension with native permission prompts
         run: xvfb-run -a bash -c 'openbox & python -u tools/permission_check.py'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VietFetch-site-media
+          path: media-screens/*.png
+          if-no-files-found: warn
 
   youtube:
     runs-on: windows-2022
