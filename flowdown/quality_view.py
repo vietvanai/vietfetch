@@ -31,7 +31,7 @@ class Quality:
     def fill(self,heights):
         self.values=[0,*heights]
         labels=['Tự động · Tốt nhất' if self.vi else 'Auto · Best available']
-        labels.extend(('Tối đa ' if self.vi else 'Up to ')+str(h)+'p' for h in heights)
+        labels.extend(('Tối đa ' if self.vi else 'Up to ')+str(h)+'p' for h in self.values[1:])
         self.choices.configure(values=labels)
         self.choices.current(0)
 
@@ -91,9 +91,16 @@ class Quality:
                 return
             title,heights=result
             prev=self.height
-            self.fill(heights)
-            if prev in self.values:
-                self.choices.current(self.values.index(prev))
-            self.hint.configure(text=title[:62]+'   ·   '+str(heights[0])+'p',foreground=self.app.c['primary'])
+            # A check must never raise the user's previously selected ceiling.
+            allowed=[h for h in heights if not prev or h<=prev]
+            self.fill(heights if allowed else [prev,*heights])
+            if prev:
+                self.choices.current(self.values.index(allowed[0] if allowed else prev))
+            if not allowed:
+                self.hint.configure(text=('Không có video ở giới hạn này. Hãy chọn mức cao hơn.' if self.vi
+                                          else 'No video within this limit. Choose a higher resolution.'),
+                                    foreground=self.app.c['danger'])
+            else:
+                self.hint.configure(text=title[:62]+'   ·   '+str(allowed[0])+'p',foreground=self.app.c['primary'])
         Thread(target=check,daemon=True).start()
         done()

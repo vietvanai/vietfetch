@@ -30,6 +30,51 @@ def verify_registration_preview(host):
             raise RuntimeError(f'Unexpected browser registration allowlist for {browser}.')
 
 
+def verify_wake(app,host,work):
+    """Run only on the disposable VM against its own copied application."""
+    import psutil
+    from flowdown.engine import Engine
+    from flowdown.storage import app_data
+    from unittest.mock import patch
+    if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or not app.resolve().is_relative_to(work.resolve()):
+        raise RuntimeError('Expected an isolated installation.')
+    home=work/'wake-home'
+    home.mkdir()
+    env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),LOCALAPPDATA=str(home))
+    with patch.dict(os.environ,env):
+        data=app_data()
+    assert data.resolve().is_relative_to(home.resolve())
+    def send(action,**extras):
+        body=json.dumps(dict(v=1,action=action,**extras)).encode()
+        out=subprocess.run([str(host)],input=struct.pack('=I',len(body))+body,
+                           capture_output=True,timeout=35,check=True,env=env).stdout
+        assert out[:4]==struct.pack('=I',len(out)-4)
+        return json.loads(out[4:])['code']
+    offer=dict(url='https://www.youtube.com/watch?v=VfDemo12345')
+    assert send('offer',**offer)=='unavailable'
+    engine=Engine(data)
+    try:
+        engine.save_startup_options(False,True)
+        engine.browser_option('browser_wake',True)
+    finally:
+        engine.close()
+    assert send('ping')=='unavailable'
+    try:
+        state=send('offer',**offer)
+        assert state=='queued',state
+        assert send('ping')=='ready'
+        print('PASS: packaged cold start after opt-in and link delivery',flush=True)
+    finally:
+        for proc in psutil.process_iter(['exe','cmdline']):
+            try:
+                if (proc.info['exe'] and Path(proc.info['exe']).resolve()==app.resolve()
+                        and '--browser-wake' in (proc.info['cmdline'] or [])):
+                    proc.terminate()
+                    proc.wait(timeout=15)
+            except psutil.NoSuchProcess:
+                pass
+
+
 def smoke(app,host,report):
     proc=subprocess.run([str(app),'--smoke-test',str(report)],env=dict(os.environ,VF_PACKAGE_NETWORK_TEST='1'),timeout=120)
     print(report.read_text(encoding='utf-8'),flush=True)
@@ -41,6 +86,9 @@ def smoke(app,host,report):
     if len(output)<4 or struct.unpack('=I',output[:4])[0]!=len(output)-4 or json.loads(output[4:])!={'ok':False,'code':'invalid_request'}:
         raise RuntimeError('Installed host smoke failed.')
     verify_registration_preview(host)
+    if report.stem in ('installed','copied'):
+        verify_wake(app,host,report.parent)
+        result['checks'].append('cold_start_handoff')
     return result
 
 

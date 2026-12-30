@@ -45,6 +45,7 @@ def start_if_needed(data,message):
         return
     try:
         subprocess.Popen([str(app),'--browser-wake'],cwd=str(app.parent),
+                         env=dict(os.environ,PYINSTALLER_RESET_ENVIRONMENT='1'),
                          stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                          close_fds=True,start_new_session=os.name!='nt',
                          creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))

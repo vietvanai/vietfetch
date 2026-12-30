@@ -158,6 +158,22 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(len(self.engine.list()), 1)
         self.assertEqual(target.read_bytes(), DATA)
 
+    def test_video_quality_before_lookup(self):
+        dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
+        quality=dialog.quality
+        self.assertEqual(len(quality.choices['values']),7)
+        self.assertEqual(quality.height,0)
+        quality.choices.current(4)
+        self.assertEqual(quality.height,720)
+        self.assertIn('720p',quality.choices.get())
+        from unittest.mock import patch
+        with patch('flowdown.video.inspect_video',return_value=('Sample',[1080,480,360])):
+            quality.probe()
+            self.wait(lambda:quality.lookup is None)
+        self.assertEqual(quality.height,480)
+        self.assertFalse(self.engine.list())
+        dialog.destroy()
+
     def test_browser_handoff_consent_and_real_download(self):
         from flowdown.browser_bridge import forward, SESSION
         self.assertIsNone(self.app.bridge)
