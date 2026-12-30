@@ -20,20 +20,22 @@ class RC4(TestCase):
         self.assertEqual(self.engine._get(key)['video_height'],720)
         with self.assertRaises(DownloadError):
             self.engine.add(self.url,self.root/'other.mp4',video_height=999,start=False)
-        self.assertIn('[height<=720]',video.selection(720,True))
-        self.assertIn('+bestaudio',video.selection(720,True))
-        self.assertNotIn('+',video.selection(0,False))
+        with self.assertRaises(ValueError):
+            video.selection(999,True)
 
     def test_detect(self):
-        f=dict(protocol='https',ext='mp4',vcodec='avc1',acodec='none',height=1080)
+        f=dict(protocol='https',url='https://example.org/source',format_id='v',ext='mp4',vcodec='avc1',acodec='none',height=1080)
         items=[f,dict(f,height=360,acodec='aac'),dict(f,height=720,has_drm=True),
                dict(f,ext='m4a',height=None,acodec='aac',vcodec='none')]
-        self.assertEqual(video.available(items,True),[1080,360])
-        self.assertEqual(video.available(items,False),[360])
+        self.assertEqual([o.height for o in video.variants(items,True)],[1080,360])
+        self.assertEqual(next(video.selection(720,True)({'formats':items}))['height'],360)
+        self.assertEqual(len(next(video.selection(0,True)({'formats':items}))['requested_formats']),2)
+        self.assertNotIn('requested_formats',next(video.selection(0,False)({'formats':items})))
+        self.assertEqual([o.height for o in video.variants(items,False)],[360])
         with patch.object(video,'import_module') as imp,patch.object(video,'converter',return_value='ffmpeg'):
             api=imp.return_value.YoutubeDL.return_value.__enter__.return_value
             api.extract_info.return_value={'id':'VfDemo12345','title':'Test','formats':items}
-            self.assertEqual(video.inspect_video('VfDemo12345'),('Test',[1080,360]))
+            self.assertEqual(video.inspect_video('VfDemo12345'),video.Inspection('Test',video.variants(items,True)))
             api.extract_info.assert_called_once_with(self.url,download=False)
             api.extract_info.side_effect=ValueError('Sign in to confirm')
             with self.assertRaisesRegex(DownloadError,'sign-in'):

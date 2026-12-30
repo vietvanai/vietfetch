@@ -173,8 +173,8 @@ def verify(page, app, engine, server, target):
 
 
 def capture_live(context,app,engine,folder):
-    # Public youtube-dl test clip, temporary isolated profile, no cookies imported.
-    key='BaW_jenozKc'
+    # Short spoken clip, disposable profile. Never import sign-in state or retain media.
+    key='jNQXAC9IVRw'
     page=context.new_page()
     page.route('**/*',lambda r:r.abort() if r.request.resource_type=='media' or
                'googlevideo.com' in r.request.url else r.continue_())
@@ -191,6 +191,10 @@ def capture_live(context,app,engine,folder):
         if fields[0].get()!='https://www.youtube.com/watch?v='+key:
             raise AssertionError('Wrong video ID')
         print('LIVE_BUTTON_HANDOFF PASS',flush=True)
+        # Use the same FFmpeg executable that was packaged, including its platform suffix.
+        binary=ROOT/'build-tools'/('ffmpeg.exe' if os.name=='nt' else 'ffmpeg')
+        if binary.exists():
+            os.environ['PATH']=str(binary.parent)+os.pathsep+os.environ['PATH']
         target=folder/'actual.mp4'
         fields[1].delete(0,'end')
         fields[1].insert(0,str(target))

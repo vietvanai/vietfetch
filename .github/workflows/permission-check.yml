@@ -75,6 +75,7 @@ jobs:
                   before=host.bounding_box()
                   host.click()
                   page.wait_for_function("w=>[...document.querySelectorAll('div')].some(el=>el.style.zIndex==='2147483646' && el.offsetWidth > w+30)", arg=before['width'])
+                  host.screenshot(path='YouTube-Connect.png')
                   print('PASS: live player overlay and disconnected-app prompt')
               finally:
                   context.close()
@@ -82,7 +83,7 @@ jobs:
         if: always()
         with:
           name: YouTube-Windows
-          path: YouTube-Windows.png
+          path: YouTube-*.png
           if-no-files-found: warn
       - name: Compare metadata for the retired and current public video fixtures
         if: always()

@@ -1,8 +1,8 @@
-VIETFETCH 0.8.0 - INTERNAL UNSIGNED PREVIEW
-Not a public beta or signed release. Do not disable operating system security.
-Back up your library and unfinished downloads before using any preview.
-Windows: install per user, or extract the entire portable package. Run VietFetch/VietFetch.exe.
-macOS: copy the ENTIRE VietFetch Preview folder from the disk image to a writable location such as Applications, then open VietFetch.app. Keep the console host and browser integration files alongside it.
-The download library is intentionally stored outside the application folder, in the legacy FlowDown location. Removing the app does not remove your downloads or library.
-Browser registration remains optional and manual. Before moving/removing the app, use the exact unregister instructions in browser-integration/BROWSER_SETUP.md for browsers you registered.
-Native runner smoke is not end-user OS/browser acceptance. See RELEASE_CHECKLIST.md.
+VIETFETCH 0.9.0 RC5
+Bản thử nghiệm chưa ký số. Hãy giữ nguyên các biện pháp bảo vệ của hệ điều hành.
+Sao lưu dữ liệu và các lượt tải dở trước khi nâng cấp. Đóng bản cũ trước khi mở RC5.
+Trên Windows, chạy bộ cài hoặc giải nén toàn bộ bản di động rồi mở VietFetch/VietFetch.exe.
+Trên macOS, sao chép cả thư mục VietFetch Preview ra khỏi DMG trước khi mở VietFetch.app.
+Giữ VietFetchHost và browser-integration cạnh ứng dụng. Xem browser-integration/HUONG-DAN-RC5.md.
+Đăng ký kết nối trình duyệt là tùy chọn. Gỡ đăng ký thủ công theo browser-integration/BROWSER_SETUP.md trước khi di chuyển ứng dụng.
+Dữ liệu tải được lưu riêng trong thư mục FlowDown. Gỡ ứng dụng sẽ giữ lại thư viện và các tệp đã tải.

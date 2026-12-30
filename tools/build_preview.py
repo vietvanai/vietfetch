@@ -14,7 +14,10 @@ cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--c
 from imageio_ffmpeg import get_ffmpeg_exe
 ffmpeg=ROOT/'build-tools'/('ffmpeg.exe' if sys.platform=='win32' else 'ffmpeg')
 ffmpeg.parent.mkdir(exist_ok=True)
-shutil.copy2(get_ffmpeg_exe(),ffmpeg)
+source=(ROOT/'ffmpeg-source/ffmpeg') if sys.platform=='darwin' else Path(get_ffmpeg_exe())
+shutil.copy2(source,ffmpeg)
+if '--enable-nonfree' in subprocess.check_output([str(ffmpeg),'-version'],text=True):
+    raise RuntimeError('Cannot package a non-redistributable FFmpeg build.')
 subprocess.run([str(ffmpeg),'-version'],check=True)
 cmd.extend(['--add-binary',f'{ffmpeg}:.'])
 deno = shutil.which('deno')
@@ -61,10 +64,15 @@ shutil.copytree(ROOT/'flowdown',integration/'flowdown',ignore=shutil.ignore_patt
 (integration/'tools').mkdir(); shutil.copy2(ROOT/'tools/register_browser.py',integration/'tools/register_browser.py')
 shutil.copy2(ROOT/'launch_host.py',integration/'launch_host.py')
 shutil.copy2(ROOT/'docs/BROWSER_SETUP.md',integration/'BROWSER_SETUP.md')
-shutil.copy2(ROOT/'docs/RC4.md',integration/'HUONG-DAN-RC4.md')
-(integration/'FFmpeg.txt').write_text(
-    'FFmpeg binary distributed with imageio-ffmpeg 0.6.0. Build flags and license follow.\n'
-    'Upstream source https://ffmpeg.org/releases/ and https://github.com/imageio/imageio-ffmpeg/tree/v0.6.0\n'
+shutil.copy2(ROOT/'docs/RC5.md',integration/'HUONG-DAN-RC5.md')
+if sys.platform=='darwin':
+    notice='FFmpeg n8.1.4, unmodified source https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6\n'
+    shutil.copy2(ROOT/'tools/ffmpeg_mac.sh',integration/'ffmpeg_mac.sh')
+    shutil.copy2(ROOT/'ffmpeg-source/COPYING.LGPLv2.1',integration/'COPYING.LGPLv2.1')
+else:
+    notice=('FFmpeg from imageio-ffmpeg 0.6.0. Build flags and license follow.\n'
+            'Upstream source https://ffmpeg.org/releases/ and https://github.com/imageio/imageio-ffmpeg/tree/v0.6.0\n')
+(integration/'FFmpeg.txt').write_text(notice
     +subprocess.check_output([str(ffmpeg),'-version'],text=True)
     +subprocess.check_output([str(ffmpeg),'-L'],text=True,stderr=subprocess.STDOUT),encoding='utf-8')
 shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md')
@@ -72,6 +80,6 @@ shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md'
 # A fresh build ID links binary smoke and packaging.
 (ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
     'build_id': uuid.uuid4().hex, 'platform': sys.platform,
-    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC4',
+    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC5',
     'developer_id_signed': sys.platform=='darwin' and bool(signer),
 },indent=2)+'\n',encoding='utf-8')

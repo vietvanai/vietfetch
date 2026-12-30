@@ -94,7 +94,7 @@ class RC3(unittest.TestCase):
                 return dict(id=key,filesize=len(payload))
             client.__enter__.return_value.extract_info.side_effect=extract
             return client
-        with patch('flowdown.video.import_module',return_value=MagicMock(YoutubeDL=fake)):
+        with patch('flowdown.video.import_module',return_value=MagicMock(YoutubeDL=fake)), patch('flowdown.video.converter',return_value=None):
             row=self.wait(self.e.add(url,self.root/'clip.mp4'))
             self.assertEqual(row['state'],'completed',row['error'])
             self.assertEqual((self.root/'clip.mp4').read_bytes(),payload)

@@ -1,6 +1,6 @@
 """Package an already-smoked native preview; never publish it."""
 from __future__ import annotations
-import argparse, hashlib, json, os, platform, shutil, subprocess, sys, tempfile, zipfile
+import argparse, hashlib, json, os, platform, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -83,6 +83,24 @@ def write_checksums(out):
     (out/'SHA256SUMS.txt').write_text(''.join(f'{digest(p)}  {p.name}\n' for p in files), encoding='ascii')
 
 
+def build_dmg(source, target):
+    # Disk Arbitration can briefly hold the temporary volume on hosted Macs.
+    # Isolate each attempt and never replace an existing release.
+    for attempt in range(4):
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            pending=Path(tmp)/'pending.dmg'
+            proc=subprocess.run(['hdiutil','create','-volname','VietFetch Preview','-srcfolder',
+                                 str(source),'-format','UDZO',str(pending)],
+                                capture_output=True,text=True,timeout=180)
+            if not proc.returncode:
+                os.link(pending,target)
+                return
+            if 'resource busy' not in proc.stderr.lower() or attempt==3:
+                raise RuntimeError('Disk image creation failed. '+proc.stderr.strip()[:400])
+        print('Disk image volume is busy. Retrying on a fresh path.',flush=True)
+        time.sleep(3*2**attempt)
+
+
 def main():
     target, arch = sys.platform, platform.machine()
     if target == 'win32' and arch.lower() not in ('amd64', 'x86_64'):
@@ -115,7 +133,7 @@ def main():
             build_msi(stage, out)
         elif target == 'darwin':
             dmg = out/f'VietFetch-{VERSION}-preview-macos-{arch}.dmg'
-            subprocess.run(['hdiutil','create','-volname','VietFetch Preview','-srcfolder',str(stage.parent),'-format','UDZO',str(dmg)], check=True)
+            build_dmg(stage.parent,dmg)
             if signer:
                 sign_disk_image(dmg,signer)
             subprocess.run(['hdiutil','verify',str(dmg)], check=True)

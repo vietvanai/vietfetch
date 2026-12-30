@@ -1,7 +1,7 @@
-import json, tempfile, unittest, zipfile
+import json, subprocess, tempfile, unittest, zipfile
 from pathlib import Path
 from unittest.mock import patch
-from tools.package_native import VERSION, binaries, build_msi, digest, require_smoke, write_checksums
+from tools.package_native import VERSION, build_dmg, binaries, build_msi, digest, require_smoke, write_checksums
 
 class PackagingTests(unittest.TestCase):
     def setUp(self):
@@ -34,6 +34,25 @@ class PackagingTests(unittest.TestCase):
         out=self.dist/'out';out.mkdir();p=out/'preview.zip';p.write_bytes(b'test')
         write_checksums(out)
         self.assertEqual((out/'SHA256SUMS.txt').read_text(),f'{digest(p)}  preview.zip\n')
+    def test_busy_dmg_retries_without_overwriting(self):
+        out=self.dist/'test.dmg'
+        paths=[]
+        def create(cmd,**kw):
+            path=Path(cmd[-1])
+            paths.append(path)
+            path.write_bytes(b'partial' if len(paths)==1 else b'complete')
+            return subprocess.CompletedProcess(cmd,int(len(paths)==1),stderr='Resource busy')
+        with patch('tools.package_native.subprocess.run',side_effect=create),patch('tools.package_native.time.sleep'):
+            build_dmg(self.dist,out)
+            self.assertEqual(out.read_bytes(),b'complete')
+            self.assertNotEqual(paths[0],paths[1])
+            with self.assertRaises(FileExistsError):
+                build_dmg(self.dist,out)
+        with patch('tools.package_native.subprocess.run',return_value=subprocess.CompletedProcess([],1,stderr='No space')) as run:
+            with self.assertRaisesRegex(RuntimeError,'No space'):
+                build_dmg(self.dist,self.dist/'second.dmg')
+            run.assert_called_once()
+
     def test_mac_bundle_paths(self):
         app,host=binaries(self.dist,'darwin');self.assertEqual(app,self.dist/'VietFetch.app/Contents/MacOS/VietFetch');self.assertEqual(host,self.dist/'VietFetchHost/VietFetchHost')
 

@@ -97,9 +97,20 @@ jobs:
           deno-version: v2.x
       - name: Install packaging tool
         run: python -m pip install "pyinstaller>=6.12,<7" "yt-dlp[default]" certifi imageio-ffmpeg==0.6.0
+      - name: Fetch FFmpeg n8.1.4 sources on Mac
+        if: runner.os == 'macOS'
+        uses: actions/checkout@v4
+        with:
+          repository: FFmpeg/FFmpeg
+          ref: b591b1fc0f69af869a2462963b96ef8aeeb456b6
+          path: ffmpeg-source
+          persist-credentials: false
+      - name: Build offline FFmpeg on Mac
+        if: runner.os == 'macOS'
+        run: bash tools/ffmpeg_mac.sh
       - name: Verify adaptive MP4 mux using generated local media
         run: python tools/media_check.py
-      - name: Build RC4 preview without Developer ID
+      - name: Build RC5 preview without Developer ID
         run: python tools/build_preview.py
       - name: Check macOS app and browser host slices
         if: runner.os == 'macOS'
@@ -155,7 +166,7 @@ jobs:
         run: python tools/verify_package.py
       - uses: actions/upload-artifact@v4
         with:
-          name: VietFetch-${{ steps.desktop.outputs.version }}-RC4-preview-${{ matrix.os }}-${{ matrix.architecture }}
+          name: VietFetch-${{ steps.desktop.outputs.version }}-RC5-preview-${{ matrix.os }}-${{ matrix.architecture }}
           path: release-out/
           if-no-files-found: error
           retention-days: 14

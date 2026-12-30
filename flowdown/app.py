@@ -426,7 +426,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC4", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC5", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -1477,7 +1477,7 @@ class App:
     def add_dialog(self,initial_url=None,capture=None):
         if self.closing:return
         title = self.t('browser_review') if initial_url else self.t('new')
-        w=self.dialog(title,710,605 if capture else 545)
+        w=self.dialog(title,710,635 if capture else 575)
         w.minsize(680,590 if capture else 530)
         f=ttk.Frame(w,padding=(20,12))
         f.pack(fill='both',expand=True)
@@ -1556,7 +1556,7 @@ class App:
         balance_box=ttk.Checkbutton(f,text=self.t('balance'),variable=balance,style='Column.TCheckbutton')
         balance_box.grid(row=12,column=0,columnspan=2,sticky='w',pady=6)
         from .quality_view import Quality
-        quality=w.quality=Quality(self,f,vals['url'],options,balance_box)
+        quality=w.quality=Quality(self,f,vals['url'],options,balance_box,lambda title: suggest(video_title=title))
         allow = tk.BooleanVar(value=False)
         duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow,style='Column.TCheckbutton')
         def warn(*args):
@@ -1575,12 +1575,13 @@ class App:
         root = Path.home() / 'Downloads'
         reserved = {row['target'].casefold() for row in self.current.values()}
         automatic = [None]
-        def suggest(*args):
+        def suggest(*args,video_title=None):
             if vals['destination'].get() not in ('', automatic[0]):
                 return
             try:
                 url = validate_url(vals['url'].get())
-                name = suggested_name(url)
+                name = (video.title_name(video_title,video.video_id(url)) if video_title and video.video_id(url)
+                        else suggested_name(url))
                 if capture and capture.name:
                     from urllib.parse import quote
                     name = suggested_name('https://local/' + quote(capture.name, safe=''))
@@ -1614,6 +1615,9 @@ class App:
         def submit(start):
             try:
                 url=validate_url(vals['url'].get()); dest=vals['destination'].get()
+                if start and quality.key and quality.blocker:
+                    quality.show_blocker()
+                    return
                 if not dest: raise DownloadError('Destination is required.')
                 if video.video_id(url)=='':
                     raise DownloadError(video.INVALID)

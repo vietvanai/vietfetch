@@ -1,4 +1,4 @@
-#define AppName "VietFetch"
+﻿#define AppName "VietFetch"
 #ifndef AppVersion
 #error AppVersion is required. Build via tools/package_native.py
 #endif
@@ -26,11 +26,11 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "connectChrome"; Description: "Chrome"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
-Name: "connectEdge"; Description: "Edge"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
-Name: "connectBrave"; Description: "Brave"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
-Name: "connectFirefox"; Description: "Firefox"; GroupDescription: "Register the VietFetch browser connector for this user"; Flags: unchecked
+Name: "desktopicon"; Description: "Tạo lối tắt trên màn hình"; Flags: unchecked
+Name: "connectChrome"; Description: "Chrome"; GroupDescription: "Đăng ký kết nối trình duyệt cho tài khoản này"; Flags: unchecked
+Name: "connectEdge"; Description: "Edge"; GroupDescription: "Đăng ký kết nối trình duyệt cho tài khoản này"; Flags: unchecked
+Name: "connectBrave"; Description: "Brave"; GroupDescription: "Đăng ký kết nối trình duyệt cho tài khoản này"; Flags: unchecked
+Name: "connectFirefox"; Description: "Firefox"; GroupDescription: "Đăng ký kết nối trình duyệt cho tài khoản này"; Flags: unchecked
 [Files]
 Source: "..\..\dist\VietFetch\*"; DestDir: "{app}\VietFetch"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\dist\VietFetchHost\*"; DestDir: "{app}\VietFetchHost"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -51,4 +51,4 @@ Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-brows
 Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser brave --remove --apply"; Tasks: connectBrave; Flags: runhidden waituntilterminated skipifdoesntexist
 Filename: "{app}\VietFetchHost\VietFetchHost.exe"; Parameters: "--register-browser firefox --remove --apply"; Tasks: connectFirefox; Flags: runhidden waituntilterminated skipifdoesntexist
 [Run]
-Filename: "{app}\VietFetch\VietFetch.exe"; Description: "Open VietFetch and finish browser setup"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\VietFetch\VietFetch.exe"; Description: "Mở VietFetch và hoàn tất kết nối trình duyệt"; Flags: postinstall nowait skipifsilent

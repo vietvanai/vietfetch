@@ -161,16 +161,34 @@ class TestDesktop(unittest.TestCase):
     def test_video_quality_before_lookup(self):
         dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
         quality=dialog.quality
-        self.assertEqual(len(quality.choices['values']),7)
+        self.assertEqual(len(quality.choices['values']),9)
         self.assertEqual(quality.height,0)
         quality.choices.current(4)
         self.assertEqual(quality.height,720)
         self.assertIn('720p',quality.choices.get())
         from unittest.mock import patch
-        with patch('flowdown.video.inspect_video',return_value=('Sample',[1080,480,360])):
+        from flowdown.video import Inspection,Variant
+        sample=Inspection('Sample',tuple(Variant(h,12345,True) for h in [1080,480,360]))
+        with patch('flowdown.video.inspect_video',return_value=sample):
             quality.probe()
             self.wait(lambda:quality.lookup is None)
         self.assertEqual(quality.height,480)
+        paths=[w for w in descendants(dialog) if type(w) is ttk.Entry]
+        self.assertEqual(Path(paths[1].get()).name,'Sample.mp4')
+        paths[1].delete(0,'end')
+        paths[1].insert(0,str(self.folder/'mine.mp4'))
+        quality.present(sample)
+        self.assertEqual(Path(paths[1].get()).name,'mine.mp4')
+        from flowdown.video import SIGN_IN
+        from flowdown.engine import DownloadError
+        quality.present(DownloadError(SIGN_IN))
+        self.assertEqual(quality.blocker,SIGN_IN)
+        next(w for w in descendants(dialog) if isinstance(w,ttk.Button) and w.cget('text')=='Add and download').invoke()
+        with patch('flowdown.quality_view.webbrowser.open_new_tab') as opener:
+            quality.open.invoke()
+            opener.assert_called_once_with('https://www.youtube.com/watch?v=VfDemo12345')
+        quality.present(sample)
+        self.assertIsNone(quality.blocker)
         self.assertFalse(self.engine.list())
         dialog.destroy()
 

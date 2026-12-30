@@ -188,7 +188,11 @@ def open_http(url, headers=None):
 
 def source_key(url):
     # Keep query order and case, which can be meaningful for signed URLs.
-    parts = urllib.parse.urlsplit(validate_url(url))
+    url=validate_url(url)
+    key=video.video_id(url)
+    if key:
+        return resource_key('https://www.youtube.com/watch?v='+key)
+    parts = urllib.parse.urlsplit(url)
     host = parts.hostname.lower()
     if ':' in host:
         host = '[' + host + ']'

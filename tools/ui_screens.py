@@ -19,7 +19,8 @@ from flowdown.statistics_view import open_statistics
 from flowdown.browser_bridge import Capture
 import threading, math
 from flowdown.dashboard import choose_columns
-from flowdown.engine import Engine
+from flowdown.engine import Engine, DownloadError
+from flowdown import video
 from flowdown.rule_editor import open_rules
 
 
@@ -115,13 +116,17 @@ def main():
                 win.destroy()
                 win=app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
                 take(win,'YouTubeReview'+suffix)
-                win.quality.fill([1080,720,480,360])
-                win.quality.choices.current(2)
-                win.quality.hint.configure(text='Video minh họa   ·   1080p, 720p, 480p, 360p')
+                win.quality.choices.current(4)
+                win.quality.present(video.Inspection('Video minh họa · Khám phá vịnh Hạ Long',(
+                    video.Variant(1080,103811722,True),video.Variant(720,55222221,True),
+                    video.Variant(480,28202555,False),video.Variant(360,14071123,False))))
                 take(win,'Quality'+suffix)
-                win.quality.hint.configure(text='YouTube yêu cầu đăng nhập. Hãy dùng tùy chọn tải chính thức của YouTube.',
-                                          foreground=app.c['danger'])
+                win.quality.present(DownloadError(video.SIGN_IN))
                 take(win,'SignIn'+suffix)
+                win.quality.present(DownloadError(video.GONE))
+                take(win,'VideoUnavailable'+suffix)
+                win.quality.present(DownloadError(video.PRIVATE))
+                take(win,'VideoRestricted'+suffix)
                 win.destroy()
                 win = open_statistics(app, human)
                 take(win,'Statistics'+suffix)

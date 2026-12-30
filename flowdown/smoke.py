@@ -58,7 +58,10 @@ def run(report):
                                     str(folder/'mux.mp4')],timeout=15,check=True,capture_output=True)
                     subprocess.run([ffmpeg,'-v','error','-i',str(folder/'mux.mp4'),'-map','0:v:0',
                                     '-map','0:a:0','-f','null','-'],timeout=15,check=True,capture_output=True)
-                    checks.append('ffmpeg_video_and_audio')
+                    from .video import process_media
+                    import threading
+                    process_media(ffmpeg,folder/'mux.mp4',threading.Event())
+                    checks.extend(['ffmpeg_video_and_audio','verified_mp4_tracks'])
                     target = folder/'pip.json'
                     win = app.add_dialog(initial_url='https://pypi.org/pypi/pip/24.0/json')
                     widgets = win.winfo_children()[0].winfo_children()

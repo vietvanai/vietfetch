@@ -1,5 +1,9 @@
 """YouTube watch pages are not files. Only accept public, MP4s with audio."""
+from dataclasses import dataclass
 from importlib import import_module
+import subprocess
+import time
+import unicodedata
 from pathlib import Path
 import sys
 import re
@@ -38,7 +42,16 @@ def runtime():
     return {'deno':{}}
 
 
-HEIGHTS = (360,480,720,1080,1440,2160)
+HEIGHTS = (144,240,360,480,720,1080,1440,2160)
+GONE = 'This video was removed or is no longer available.'
+PRIVATE = 'This video is private or restricted.'
+LIVE = 'Live or upcoming videos cannot be saved.'
+PROTECTED = 'Protected video cannot be saved.'
+LIMIT = 'No compatible video within this resolution limit.'
+REFUSED = 'The video server declined this download.'
+VERIFY = 'Video or audio is missing or unreadable.'
+MERGE_FAILED = 'Could not combine video and audio.'
+NETWORK = 'Network connection failed.'
 
 
 def converter():
@@ -48,35 +61,124 @@ def converter():
     return shutil.which('ffmpeg')
 
 
-def selection(height, merge):
+def title_name(title, key):
+    """Keep the folder and extension under desktop control, even on Windows."""
+    from .engine import suggested_name
+    from urllib.parse import quote
+    safe = ''.join(' ' if unicodedata.category(c).startswith('C') else c for c in title)
+    safe = re.sub(r'\s+', ' ', safe).strip(' .')
+    safe = safe.encode('utf-8')[:126].decode('utf-8','ignore').rstrip(' .')
+    if not safe:
+        return 'YouTube-'+key+'.mp4'
+    return suggested_name('https://local/'+quote(safe+'.mp4',safe=''))
+
+
+@dataclass(frozen=True)
+class Variant:
+    height: int
+    size: int | None
+    separate: bool
+
+
+@dataclass(frozen=True)
+class Inspection:
+    title: str
+    variants: tuple[Variant,...]
+
+
+def _public(f):
+    if f.get('has_drm') or f.get('is_live'):
+        return False
+    url=f.get('url') or ''
+    if not url.startswith('https://'):
+        return False
+    return f.get('protocol') in ('https','m3u8_native')
+
+
+def plans(formats, merge):
+    """yt-dlp orders formats from least to most preferred. Never return a silent stream."""
+    public=[f for f in formats if _public(f)]
+    audio=[f for f in public if f.get('protocol')=='https' and f.get('vcodec')=='none'
+           and f.get('ext') in ('m4a','webm') and f.get('acodec') not in (None,'none')]
+    companion=next((f for f in reversed(audio) if f['ext']=='m4a'),audio[-1] if audio else None)
+    choices={}
+    for f in public:
+        height=f.get('height')
+        if not isinstance(height,int) or not 0<height<=2160 or f.get('ext')!='mp4' or f.get('vcodec') in (None,'none'):
+            continue
+        if f['protocol']=='m3u8_native' and not merge:
+            continue
+        if f.get('acodec') not in (None,'none'):
+            pair=(f,)
+        elif merge and companion is not None and f.get('acodec')=='none' and f['protocol']=='https':
+            pair=(f,companion)
+        else:
+            continue
+        # Prefer a single HTTPS file at equal resolution, then paired HTTPS, then HLS.
+        priority=0 if f['protocol']=='m3u8_native' else (2 if len(pair)==1 else 1)
+        if height not in choices or priority>=choices[height][0]:
+            choices[height]=(priority,pair)
+    return [choices[h][1] for h in sorted(choices,reverse=True)]
+
+
+def variants(formats,merge):
+    result=[]
+    for pair in plans(formats,merge):
+        sizes=[f.get('filesize') or f.get('filesize_approx') for f in pair]
+        size=int(sum(sizes)) if all(isinstance(x,(int,float)) and x>0 for x in sizes) else None
+        result.append(Variant(pair[0]['height'],size,len(pair)>1))
+    return tuple(result)
+
+
+def selection(height,merge):
     if height and height not in HEIGHTS:
         raise ValueError('Invalid video height.')
-    cap = f'[height<={height}]' if height else ''
-    single = 'best[ext=mp4][protocol=https][vcodec!=none][acodec!=none]'+cap
-    if not merge:
-        return single
-    # Never publish a silent fallback. Require an audio stream for adaptive MP4.
-    return ('bestvideo[ext=mp4][protocol=https]'+cap+
-            '+bestaudio[ext=m4a][protocol=https]/'+single)
-
-
-def available(formats, merge):
-    public = [f for f in formats if f.get('protocol')=='https' and not f.get('has_drm')]
-    audio = merge and any(f.get('ext')=='m4a' and f.get('acodec') not in (None,'none') for f in public)
-    return sorted({f['height'] for f in public if f.get('height') in HEIGHTS
-                   and f.get('ext')=='mp4' and f.get('vcodec') not in (None,'none') and
-                   (audio or f.get('acodec') not in (None,'none'))},reverse=True)
+    def choose(ctx):
+        from .engine import DownloadError
+        choices=plans(ctx['formats'],merge)
+        for pair in choices:
+            primary=pair[0]
+            if height and primary['height']>height:
+                continue
+            if len(pair)==1:
+                yield primary
+            else:
+                yield dict(format_id='+'.join(f['format_id'] for f in pair),ext='mp4',
+                           requested_formats=list(pair),protocol='+'.join(f['protocol'] for f in pair),
+                           height=primary['height'],vcodec=primary['vcodec'],acodec=pair[1]['acodec'])
+            return
+        raise DownloadError(LIMIT if choices else UNAVAILABLE)
+    return choose
 
 
 def failure(exc):
-    text = str(exc).lower()
-    if 'sign in' in text or 'login required' in text:
+    # Do not expose extractor URLs, tokens or third-party error messages in the queue.
+    text=str(exc).lower()
+    if 'private video' in text or 'members-only' in text or 'age-restricted' in text:
+        return PRIVATE
+    if any(s in text for s in ('sign in','login required','confirm you','not a bot')):
         return SIGN_IN
-    if 'timed out' in text or 'unable to download webpage' in text or 'getaddrinfo' in text:
-        return 'Network connection failed.'
+    if 'drm' in text or 'protected by' in text:
+        return PROTECTED
+    if 'video unavailable' in text or 'removed' in text or 'no longer available' in text or 'terminated' in text or 'has been deleted' in text:
+        return GONE
+    if any(s in text for s in ('timed out','unable to download webpage','getaddrinfo','network is unreachable','connection reset')):
+        return NETWORK
+    if any(s in text for s in ('http error 403','http error 429','forbidden')):
+        return REFUSED
     if 'ffmpeg' in text or 'postprocessing' in text:
-        return 'Could not combine video and audio.'
+        return MERGE_FAILED
     return UNAVAILABLE
+
+
+def allowed(info):
+    from .engine import DownloadError
+    if info.get('is_live') or info.get('live_status') in ('is_live','is_upcoming'):
+        raise DownloadError(LIVE)
+    if info.get('has_drm'):
+        raise DownloadError(PROTECTED)
+    if info.get('availability') in ('private','premium_only','subscriber_only','needs_auth'):
+        raise DownloadError(PRIVATE)
 
 
 def inspect_video(key):
@@ -87,15 +189,19 @@ def inspect_video(key):
         ydl = import_module('yt_dlp').YoutubeDL
         options = dict(quiet=True,no_warnings=True,logger=Quiet(),cachedir=False,
                        noplaylist=True,js_runtimes=runtime(),socket_timeout=12,retries=1,
-                       extractor_retries=1,skip_download=True,ignore_no_formats_error=True)
+                       extractor_retries=1,skip_download=True)
         with ydl(options) as client:
             info = client.extract_info('https://www.youtube.com/watch?v='+key,download=False)
-        if info.get('id')!=key or info.get('is_live') or info.get('has_drm'):
+        if not info or info.get('id')!=key:
             raise DownloadError(UNAVAILABLE)
-        heights = available(info.get('formats') or [],bool(converter()))
-        if not heights:
+        allowed(info)
+        choices=variants(info.get('formats') or [],bool(converter()))
+        if not choices:
             raise DownloadError(UNAVAILABLE)
-        return str(info.get('title') or key)[:160],heights
+        title=' '.join(str(info.get('title') or key).split())[:160]
+        return Inspection(title,choices)
+    except DownloadError:
+        raise
     except ImportError:
         raise DownloadError(MISSING) from None
     except Exception as exc:
@@ -105,6 +211,37 @@ def inspect_video(key):
 class Quiet:
     def debug(self,*args,**kwargs): pass
     warning = error = debug
+
+
+def process_media(tool,path,stop,output=None):
+    """Decode a short sample of both tracks, or remux local HLS / convert Opus audio."""
+    from .engine import DownloadError,Paused
+    if stop.is_set():
+        raise Paused()
+    args=[tool,'-nostdin','-v','error','-xerror','-protocol_whitelist','file',
+          '-format_whitelist','mov,mpegts','-i',str(path),'-map','0:V:0','-map','0:a:0']
+    if output:
+        args+=['-c:v','copy','-c:a','aac','-b:a','160k','-n',str(output)]
+    else:
+        args+=['-t','0.25','-f','null','-']
+    error=MERGE_FAILED if output else VERIFY
+    try:
+        with subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+            try:
+                deadline=time.monotonic()+(7200 if output else 25)
+                while proc.poll() is None:
+                    if stop.wait(.1):
+                        raise Paused()
+                    if time.monotonic()>=deadline:
+                        raise DownloadError(error)
+                if proc.returncode:
+                    raise DownloadError(error)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    except OSError:
+        raise DownloadError(error) from None
 
 
 def download(key,work,progress,stop,height=0):
@@ -133,17 +270,29 @@ def download(key,work,progress,stop,height=0):
                        outtmpl=str(path).replace('%','%%'),noplaylist=True,quiet=True,no_warnings=True,
                        logger=Quiet(),cachedir=False,js_runtimes=runtimes,progress_hooks=[hook],
                        socket_timeout=15,retries=1,extractor_retries=1,fixup='never',nopart=True,
-                       match_filter=lambda info,**kw:'Unavailable' if info.get('is_live') or info.get('has_drm') else None)
+                       skip_unavailable_fragments=False,match_filter=lambda info,**kw:allowed(info))
         try:
             with ydl(options) as client:
                 item = client.extract_info('https://www.youtube.com/watch?v='+key,download=True)
             if not item or item.get('id')!=key or item.get('has_drm') or not path.is_file():
                 raise DownloadError(UNAVAILABLE)
+            allowed(item)
+            if stop.is_set():
+                raise Paused()
+            streams=item.get('requested_formats') or []
+            if not streams and item.get('filesize') and item['filesize']!=path.stat().st_size:
+                raise DownloadError(VERIFY)
+            if merged and (item.get('protocol')=='m3u8_native' or any(s.get('ext')=='webm' for s in streams)):
+                final=Path(tmp)/'combined.mp4'
+                process_media(merged,path,stop,final)
+                path=final
             with path.open('rb') as fp:
                 if fp.read(12)[4:8]!=b'ftyp' or path.stat().st_size<32:
-                    raise DownloadError(UNAVAILABLE)
-            if not item.get('requested_formats') and item.get('filesize') and item['filesize']!=path.stat().st_size:
-                raise DownloadError(UNAVAILABLE)
+                    raise DownloadError(VERIFY)
+            if merged:
+                process_media(merged,path,stop)
+        except (DownloadError,Paused):
+            raise
         except Exception as exc:
             if stop.is_set():
                 raise Paused() from None
