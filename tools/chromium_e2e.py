@@ -99,11 +99,11 @@ def verify_video(page,app,engine):
     player.route('**/*',lambda route:route.fulfill(content_type='text/html',body=fixture))
     player.goto('https://www.youtube.com/watch?v=VfDemo12345')
     # Closed shadow root; use the real pointer in the player.
-    overlay=player.locator('#movie_player > div').last
-    player.wait_for_function("document.querySelector('#movie_player').children.length===3")
+    overlay=player.locator('[data-vietfetch=video]')
+    overlay.wait_for(state='visible')
     player.evaluate("history.pushState({}, '', '/watch?v=VfDemo54321&list=private'); document.dispatchEvent(new Event('yt-navigate-finish'))")
     player.wait_for_timeout(950)
-    assert player.locator('#movie_player > div').count()==2
+    assert overlay.count()==1
     Path('screens').mkdir(exist_ok=True)
     player.screenshot(path='screens/VietFetch-YouTubeButton.png')
     overlay.click()

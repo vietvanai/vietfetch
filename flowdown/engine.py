@@ -81,7 +81,7 @@ def validate_url(url: str) -> str:
     # Encode IRI components once. Preserve escaped bytes and order in signed links.
     try:
         host = p.netloc.encode('idna').decode('ascii') if not p.netloc.isascii() else p.netloc
-        safe = "/%:@!$&'()*+,;=-._~"
+        safe = "/[]%:@!$&'()*+,;=-._~"
         return urllib.parse.urlunsplit(p._replace(netloc=host,fragment='',
             path=urllib.parse.quote(p.path,safe=safe),
             query=urllib.parse.quote(p.query,safe=safe+'?[]')))
@@ -166,7 +166,7 @@ def open_http(url, headers=None):
         status = e.code
         delay = retry_after_seconds(e.headers.get('Retry-After'))
         e.close()
-        if status in (400,403,405,501) and h.get('Range')=='bytes=0-0':
+        if status in (400,405,501) and h.get('Range')=='bytes=0-0':
             raise RangeRefused(f'HTTP {status}: range probe refused.') from None
         if status == 416: raise RangeUnsatisfiable("HTTP 416: range unavailable.") from None
         if status in (401, 403, 410): raise NeedsLink(f'HTTP {status}: renewed access or link required.') from None

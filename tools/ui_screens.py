@@ -24,6 +24,10 @@ from flowdown.rule_editor import open_rules
 
 
 def take(window, name):
+    if sys.platform=='win32':
+        window.update_idletasks()
+        if window.winfo_rooty()+window.winfo_height()>window.winfo_screenheight()-48:
+            window.geometry('+10+32')
     window.lift()
     window.update()
     time.sleep(.25)

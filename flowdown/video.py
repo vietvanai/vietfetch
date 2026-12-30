@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit,parse_qs
 import tempfile
 
+SIGN_IN = 'YouTube requests sign-in. Use its official download option. VietFetch does not read browser cookies.'
 UNAVAILABLE = 'Public MP4 with audio unavailable. Check the video or use the official download option.'
 INVALID = 'Enter a single YouTube video link.'
 MISSING = 'Video support missing. Reinstall the full VietFetch package.'
@@ -73,9 +74,11 @@ def download(key,work,progress,stop):
                     raise DownloadError(UNAVAILABLE)
             if item.get('filesize') and item['filesize']!=path.stat().st_size:
                 raise DownloadError(UNAVAILABLE)
-        except Exception:
+        except Exception as exc:
             if stop.is_set():
                 raise Paused() from None
+            if 'sign in' in str(exc).lower():
+                raise DownloadError(SIGN_IN) from None
             raise DownloadError(UNAVAILABLE) from None
         path.replace(dest)
         return dest

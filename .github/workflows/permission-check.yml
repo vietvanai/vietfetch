@@ -63,7 +63,7 @@ jobs:
                              'googlevideo.com' in r.request.url else r.continue_())
                   response=page.goto('https://www.youtube.com/watch?v=jNQXAC9IVRw',wait_until='domcontentloaded')
                   print('HTTP',response.status, 'title',page.title(),flush=True)
-                  host=page.locator('div[style*="2147483646"][style*="pointer-events"]').first
+                  host=page.locator('[data-vietfetch=video]')
                   host.wait_for(state='visible',timeout=30000)
                   host.screenshot(path='YouTube-Windows.png')
                   before=host.bounding_box()
@@ -80,4 +80,16 @@ jobs:
           if-no-files-found: warn
       - name: Check public combined MP4 availability without downloading media
         if: always()
-        run: python -m yt_dlp --simulate --no-playlist --retries 1 --extractor-retries 1 -f "best[ext=mp4][protocol=https][vcodec!=none][acodec!=none]" --print "%(format_id)s %(ext)s" "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        shell: python
+        run: |
+          import subprocess, sys
+          result=subprocess.run([sys.executable,'-m','yt_dlp','--simulate','--no-playlist','--retries','1',
+              '--extractor-retries','1','-f','best[ext=mp4][protocol=https][vcodec!=none][acodec!=none]',
+              '--print','%(format_id)s %(ext)s','https://www.youtube.com/watch?v=jNQXAC9IVRw'],
+              capture_output=True,text=True,errors='replace')
+          if result.returncode and 'Sign in to confirm' in result.stderr:
+              print('::warning::YouTube requires sign-in on this runner. Media availability UNVERIFIED.')
+          elif result.returncode:
+              raise SystemExit(result.stderr[-500:])
+          else:
+              print('Combined MP4 offered:',result.stdout)

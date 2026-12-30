@@ -3,6 +3,7 @@
   if (window.top !== window || window !== self) return;
   const host = document.createElement('div');
   host.style.cssText = 'all:initial;position:absolute;top:14px;left:14px;z-index:2147483646;pointer-events:auto';
+  host.dataset.vietfetch = 'video';
   const shadow = host.attachShadow({mode:'closed'});
   const button = document.createElement('button');
   button.type = 'button';
@@ -30,10 +31,34 @@
     if (active !== id) { active = id; reset(); }
     const video = id && [...document.querySelectorAll('video')].find(v => v.clientWidth > 120 && v.clientHeight > 80);
     const player = video && (video.closest('.html5-video-player, #movie_player, #player-container, #player') || video.parentElement);
-    if (!player || player.classList.contains('ad-showing') || player.closest('ytd-miniplayer')) {
-      if (host.parentNode) host.remove();
-    } else if (host.parentNode !== player) player.appendChild(host);
+    anchor = player || (id && document.querySelector('ytd-watch-flexy #player, #movie_player, #player-container'));
+    place();
   }
+  // YouTube overlays and error panels can cover the player stacking context.
+  // Anchor to its screen bounds instead, including during scroll and theatre mode.
+  let anchor, frame;
+  function place() {
+    frame = 0;
+    const box = anchor?.getBoundingClientRect?.();
+    const full = document.fullscreenElement;
+    if (!box || box.width<180 || box.height<90 || box.bottom<100 || box.right<140 ||
+        box.top<0 || box.top>=innerHeight-55 || box.left>=innerWidth-140 ||
+        anchor.classList.contains('ad-showing') || anchor.closest('ytd-miniplayer') ||
+        (full && !full.contains(anchor) && !anchor.contains(full))) {
+      if (host.parentNode) host.remove();
+      return;
+    }
+    const parent = full || document.body;
+    if (host.parentNode !== parent) parent.appendChild(host);
+    host.style.position = full ? 'absolute' : 'fixed';
+    host.style.top = (full ? 14 : box.top+14)+'px';
+    host.style.left = (full ? 14 : Math.max(0,box.left)+14)+'px';
+  }
+  function schedule() {
+    if (!frame) frame=requestAnimationFrame(place);
+  }
+  window.addEventListener('scroll',schedule,true);
+  window.addEventListener('resize',schedule);
   for (const event of ['mousedown','pointerdown','keydown','dblclick']) {
     button.addEventListener(event, e => e.stopPropagation());
   }

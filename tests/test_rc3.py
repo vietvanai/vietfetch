@@ -32,7 +32,7 @@ class RC3(unittest.TestCase):
             def do_GET(self):
                 paths.append(self.path)
                 if self.path=='/refuse' and self.headers.get('Range'):
-                    self.send_error(403)
+                    self.send_error(400)
                     return
                 if paths.count('/once')>1:
                     self.send_error(410)
