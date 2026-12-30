@@ -183,6 +183,63 @@ class TestDesktop(unittest.TestCase):
         review.destroy()
         self.app._stop_bridge()
 
+    def test_compare_and_choose_without_creating_downloads(self):
+        from flowdown.video import Inspection,Variant
+        from flowdown.video_compare import compare
+        dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
+        self.root.update()
+        quality=dialog.quality
+        quality.present(Inspection('Public clip',(
+            Variant(1080,110*1024**2,True),Variant(720,50*1024**2,True),Variant(360,None,False))))
+        win=compare(quality)
+        self.root.update()
+        self.assertEqual(win.formats.selection(),('1080',))
+        win.budget.current(1)
+        win.budget.event_generate('<<ComboboxSelected>>')
+        self.root.update()
+        self.assertFalse(win.formats.selection())
+        self.assertTrue(win.confirm.instate(['disabled']))
+        win.budget.current(2)
+        win.budget.event_generate('<<ComboboxSelected>>')
+        self.root.update()
+        self.assertEqual(win.formats.selection(),('720',))
+        win.confirm.invoke()
+        self.root.update()
+        self.assertEqual(quality.height,720)
+        self.assertFalse(self.engine.list())
+        dialog.destroy()
+
+    def test_discard_pending_results_and_clear_blocker(self):
+        from flowdown.video import Inspection,Variant,SIGN_IN
+        from flowdown.engine import DownloadError
+        from unittest.mock import patch
+        dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
+        quality=dialog.quality
+        busy=threading.Event()
+        done=threading.Event()
+        def check(key):
+            busy.set()
+            done.wait(3)
+            return Inspection('Old title',(Variant(360,None,False),))
+        with patch('flowdown.video.inspect_video',side_effect=check):
+            quality.inspect.invoke()
+            try:
+                self.assertTrue(busy.wait(2))
+                self.assertTrue(quality.start.instate(['disabled']))
+                quality.inspect.invoke()
+                self.assertIsNone(quality.lookup)
+                self.assertTrue(quality.start.instate(['!disabled']))
+                quality.present(DownloadError(SIGN_IN))
+                self.assertTrue(quality.start.instate(['disabled']))
+                quality.source.set('https://www.youtube.com/watch?v=VfDemo54321')
+            finally:
+                done.set()
+        self.root.update()
+        self.assertIsNone(quality.info)
+        self.assertTrue(quality.start.instate(['!disabled']))
+        self.assertEqual(quality.key,'VfDemo54321')
+        dialog.destroy()
+
     def test_video_quality_before_lookup(self):
         dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
         quality=dialog.quality

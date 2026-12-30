@@ -9,6 +9,47 @@ from pathlib import Path
 from . import __version__
 
 
+def check_youtube(folder, ffmpeg):
+    """Explicit packaging test only. Never import login state or keep the video."""
+    from . import video
+    from .engine import DownloadError
+    from hashlib import sha256
+    import subprocess
+    import threading
+    from importlib import import_module
+    key='jNQXAC9IVRw'  # Short spoken test clip also used by browser acceptance
+    report=dict(id=key,status='unverified',ceiling=720,full_decode=False,bytes=0)
+    try:
+        report['extractor']=import_module('yt_dlp.version').__version__
+        with tempfile.TemporaryDirectory(dir=folder) as work:
+            def progress(n,total):
+                report['received']=n
+            path=video.download(key,Path(work),progress,threading.Event(),720)
+            report['bytes']=path.stat().st_size
+            subprocess.run([ffmpeg,'-nostdin','-v','error','-xerror','-abort_on','empty_output_stream',
+                            '-protocol_whitelist','file','-format_whitelist','mov','-i',str(path),
+                            '-map','0:V:0','-map','0:a:0','-f','null','-'],capture_output=True,
+                           timeout=45,check=True)
+            with path.open('rb') as f:
+                digest=sha256()
+                for chunk in iter(lambda:f.read(1024*1024),b''):
+                    digest.update(chunk)
+            report.update(full_decode=True,sha256=digest.hexdigest(),status='verified')
+    except DownloadError as exc:
+        report['status']={video.SIGN_IN:'sign_in',video.REFUSED:'refused',
+            video.PROTECTED:'protected',video.PRIVATE:'restricted',video.GONE:'gone',
+            video.NETWORK:'network',video.VERIFY:'invalid_media',video.LIMIT:'limit',
+            video.MISSING:'missing_support',video.MERGE_FAILED:'merge_failed',
+            video.UNAVAILABLE:'unavailable'}.get(str(exc),'unverified')
+    except ImportError:
+        report['status']='missing_support'
+    except subprocess.SubprocessError:
+        report['status']='decode_failed'
+    except OSError:
+        report['status']='io_error'
+    return report
+
+
 def run(report):
     import tkinter as tk
     from .app import App
@@ -86,6 +127,8 @@ def run(report):
                     if json.loads(target.read_bytes())['info']['version']!='24.0':
                         raise ValueError('Incorrect payload')
                     checks.append('https_ui_download')
+                    if os.environ.get('VF_LIVE_PACKAGE')=='1':
+                        result['youtube']=check_youtube(folder,ffmpeg)
                     for window in list(app.monitors.values()):
                         window.destroy()
                     if app.toast:

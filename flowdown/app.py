@@ -365,7 +365,10 @@ class App:
         s.configure('TButton',padding=(10,9),background=c['panel'],foreground=c['text'],bordercolor=c['line'],lightcolor=c['panel'],darkcolor=c['panel'])
         s.map('TButton',background=[('active',c['selected']),('disabled',c['bg'])],foreground=[('disabled',c['muted'])])
         s.configure('Primary.TButton',background=c['primary'],foreground=c['on'],bordercolor=c['primary'],lightcolor=c['primary'],darkcolor=c['primary'],font=('TkDefaultFont',10,'bold'))
-        s.map('Primary.TButton',background=[('active',c['primary'])],foreground=[('active',c['on']),('disabled',c['muted'])])
+        s.map('Primary.TButton',background=[('disabled',c['side']),('active',c['primary'])],
+              foreground=[('disabled',c['muted']),('active',c['on'])],
+              bordercolor=[('disabled',c['line'])],lightcolor=[('disabled',c['side'])],
+              darkcolor=[('disabled',c['side'])])
         s.configure('Tool.TButton', padding=(2,6), width=1, font=('TkDefaultFont', 9))
         s.configure('Nav.TButton',padding=(7,3)); s.configure('Nav.Primary.TButton',padding=(7,3))
         s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['text'],rowheight=38,borderwidth=0)
@@ -426,7 +429,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC7", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC8", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -1614,7 +1617,10 @@ class App:
                 return
             preview.configure(text=f"{self.t(category_for(path.name))}   ·   {name}   ·   {path.parent.name[:22]}")
         vals['destination'].trace_add('write', describe)
-        vals['url'].trace_add('write', suggest)
+        def changed_source(*args):
+            suggest()
+            describe()
+        vals['url'].trace_add('write',changed_source)
         suggest()
         def submit(start):
             try:
@@ -1651,7 +1657,10 @@ class App:
         f.rowconfigure(14,weight=1)
         buttons=ttk.Frame(f)
         buttons.grid(row=15,column=0,columnspan=2,sticky='e',pady=(5,0))
-        ttk.Button(buttons,text=self.t('in_browser' if capture else 'cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True)).pack(side='left',padx=3)
+        ttk.Button(buttons,text=self.t('in_browser' if capture else 'cancel'),command=w.destroy).pack(side='left',padx=3); ttk.Button(buttons,text=self.t('queue'),command=lambda:submit(False)).pack(side='left',padx=3)
+        quality.start=ttk.Button(buttons,text=self.t('start'),style='Primary.TButton',command=lambda:submit(True))
+        quality.start.pack(side='left',padx=3)
+        quality.controls()
         w.bind('<Escape>',lambda _: w.destroy())
         return w
     def batch_dialog(self, browser_urls=None):

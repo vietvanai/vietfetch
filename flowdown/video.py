@@ -4,6 +4,7 @@ from importlib import import_module
 import subprocess
 import time
 import unicodedata
+import math
 from pathlib import Path
 import sys
 import re
@@ -139,7 +140,11 @@ def variants(formats,merge):
     result=[]
     for pair in plans(formats,merge):
         sizes=[f.get('filesize') or f.get('filesize_approx') for f in pair]
-        size=int(sum(sizes)) if all(isinstance(x,(int,float)) and x>0 for x in sizes) else None
+        # Some catalogues use a placeholder, NaN, infinity or zero for an unknown size.
+        size=int(sum(sizes)) if all(type(x) in (int,float) and 1<=x<=2**53-1
+                                     and math.isfinite(x) for x in sizes) else None
+        if size and size>=2**53:
+            size=None
         result.append(Variant(resolution(pair[0]),size,len(pair)>1))
     return tuple(result)
 
@@ -178,10 +183,13 @@ def failure(exc):
         return PROTECTED
     if 'video unavailable' in text or 'removed' in text or 'no longer available' in text or 'terminated' in text or 'has been deleted' in text:
         return GONE
-    if any(s in text for s in ('timed out','unable to download webpage','getaddrinfo','network is unreachable','connection reset')):
-        return NETWORK
-    if any(s in text for s in ('http error 403','http error 429','forbidden')):
+    if any(s in text for s in ('http error 401','http error 403','http error 429','forbidden','too many requests')):
         return REFUSED
+    if any(s in text for s in ('timed out','getaddrinfo','network is unreachable','connection reset',
+                               'connection aborted','temporary failure','http error 502','http error 503','http error 504')):
+        return NETWORK
+    if 'unable to download webpage' in text and 'http error' not in text:
+        return NETWORK
     if 'ffmpeg' in text or 'postprocessing' in text:
         return MERGE_FAILED
     return UNAVAILABLE
@@ -239,7 +247,7 @@ def process_media(tool,path,stop,output=None):
     if output:
         args+=['-c:v','copy','-c:a','aac','-b:a','160k','-n',str(output)]
     else:
-        args+=['-t','0.25','-f','null','-']
+        args+=['-t','2','-abort_on','empty_output_stream','-f','null','-']
     error=MERGE_FAILED if output else VERIFY
     try:
         with subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
@@ -262,6 +270,10 @@ def process_media(tool,path,stop,output=None):
 
 def download(key,work,progress,stop,height=0):
     from .engine import DownloadError,Paused
+    if stop.is_set():
+        raise Paused()
+    if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_-]{11}',key):
+        raise DownloadError(INVALID)
     try:
         ydl = import_module('yt_dlp').YoutubeDL
         runtimes = runtime()
@@ -275,8 +287,15 @@ def download(key,work,progress,stop,height=0):
     expected = None
     def selected(pair):
         nonlocal expected
+        from .engine import require_space
+        if stop.is_set():
+            raise Paused()
         sizes = [stream.get('filesize') for stream in pair]
         expected = sum(sizes) if all(type(n) is int and n > 0 for n in sizes) else None
+
+        if expected:
+            # Input tracks and local merge / verified copy can coexist.
+            require_space(work,expected*2)
 
     def hook(data):
         if stop.is_set():
@@ -322,6 +341,14 @@ def download(key,work,progress,stop,height=0):
         except Exception as exc:
             if stop.is_set():
                 raise Paused() from None
-            raise DownloadError(failure(exc)) from None
+            reason=failure(exc)
+            # Retry only transient transport failures through the existing queue
+            # policy. Refusal, authentication and rights errors are terminal.
+            if reason==NETWORK:
+                from .engine import TransientError
+                raise TransientError(NETWORK) from None
+            raise DownloadError(reason) from None
+        if stop.is_set():
+            raise Paused()
         path.replace(dest)
         return dest

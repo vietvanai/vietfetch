@@ -21,7 +21,7 @@
     .toggle[aria-expanded=true]::after{transform:rotate(225deg);margin-top:3px}
     .menu{width:min(314px, calc(100vw - 24px));margin-top:6px;background:white;border:1px solid #cddfdd;color:#17373d;
       border-radius:13px;padding:14px;box-shadow:0 8px 24px #00191642;font:14px/1.45 system-ui,sans-serif;
-      max-height:min(390px, calc(100vh - 84px));overflow:auto}
+      max-height:min(450px, calc(100vh - 84px));overflow:auto}
     .grid{margin:10px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
     .grid button{background:#eff4f5;border:1px solid transparent;border-radius:7px;padding:7px 0;font-size:13px}
     .grid button:hover{border-color:#008577}
@@ -34,6 +34,13 @@
       font-size:13px;padding:9px 4px;margin:10px 0 0}
     .query:hover{background:#d0eee6}
     .query:disabled{cursor:wait}
+    .saving{display:flex;gap:5px;margin:10px 0;align-items:center}
+    .saving[hidden]{display:none}
+    .saving button{padding:5px 7px;flex:1;border:1px solid #bedbd5;border-radius:6px;background:#fff;color:#00665b;font-size:12px}
+    .saving button:disabled{color:#748684;background:#f5f7f7;border-color:#e5ecea;cursor:default}
+    .saving button:hover:not(:disabled){background:#e2f4ee}
+    .saving button[aria-pressed=true]{background:#00665b;color:white}
+    .bar button[aria-disabled=true]{background:#425b5a}
     .menu strong{font-size:15px}
     .menu small[role=status]{line-height:1.4}
     .menu small.warn{color:#923916}
@@ -73,12 +80,40 @@
   const query=document.createElement('button');
   query.type='button';query.className='query';
   const checkLabel='Kiểm tra chất lượng và dung lượng';
-  menu.append(title,grid,note,query);
+  // A size preference is local to this video, never sent as a download command.
+  const saving=document.createElement('div');
+  saving.className='saving';saving.hidden=true;
+  saving.setAttribute('role','group');
+  saving.setAttribute('aria-label','Gợi ý theo dung lượng ước tính');
+  const caps=[25,50,100];
+  let known=[],blocked=false;
+  for (const cap of caps) {
+    const b=document.createElement('button');
+    b.type='button';b.textContent='≤ '+cap+' MiB';
+    b.title='Chọn chất lượng cao nhất có dung lượng ước tính không quá '+cap+' MiB';
+    b.addEventListener('click',e=>{
+      if(!e.isTrusted || b.disabled || query.disabled || !active || active!==current())return;
+      const best=known.find(v=>Number.isSafeInteger(v.size)&&v.size>0&&v.size<=cap*2**20);
+      if(!best)return;
+      const limit=heights.slice(1).reverse().find(h=>h>=best.height);
+      if(!limit)return;
+      changed=true;
+      choose(limit);
+      try{ chrome.storage.local.set({videoHeight:limit},()=>void chrome.runtime.lastError); }catch(_){}
+      [...saving.children].forEach(child=>child.setAttribute('aria-pressed',String(child===b)));
+      note.textContent='Gợi ý '+best.height+'p · '+formatSize(best.size)+'. Bấm Tải về để xác nhận nơi lưu.';
+      note.className='';
+      place();
+    });
+    saving.appendChild(b);
+  }
+  menu.append(title,grid,saving,note,query);
   shadow.append(style,bar,menu);
   const heights=[0,2160,1440,1080,720,480,360,240,144];
   let height=0, changed=false;
   function choose(value){
     height=heights.includes(value)?value:0;
+    [...saving.children].forEach(b=>b.setAttribute('aria-pressed','false'));
     toggle.textContent=height?height+'p':'Tự động';
     toggle.title='Chất lượng tối đa · '+toggle.textContent;
     [...grid.children].forEach((b,i)=>b.setAttribute('aria-checked',String(heights[i]===height)));
@@ -93,10 +128,10 @@
     option.type='button';option.setAttribute('role','menuitemradio');
     option.textContent=value?value+'p':'Tự động';
     option.addEventListener('click',e=>{
-      if(!e.isTrusted)return;
+      if(!e.isTrusted || option.disabled || query.disabled)return;
       changed=true;
       choose(value);
-      if(note.textContent.startsWith('Mức đã lưu'))note.textContent='MP4 có âm thanh · Dung lượng ước tính.';
+      if(known.length)note.textContent='MP4 có âm thanh · Dung lượng ước tính.';
       dismiss(true);
       try{ chrome.storage.local.set({videoHeight:value},()=>void chrome.runtime.lastError); }catch(_){}
     });
@@ -115,7 +150,7 @@
     no_formats:'Chưa tìm thấy MP4 phù hợp có cả hình và tiếng.',
     missing:'Cần cài đầy đủ VietFetch để kiểm tra video.',
     busy:'VietFetch đang bận. Vui lòng thử lại sau.',
-    invalid_request:'Hãy cập nhật cả ứng dụng và tiện ích lên RC7.',
+    invalid_request:'Hãy cập nhật cả ứng dụng và tiện ích lên RC8.',
     unavailable:'Mở VietFetch và kiểm tra kết nối trình duyệt.'
   };
   function formatSize(bytes){
@@ -129,6 +164,14 @@
     query.disabled=false;
     const formats=data?.code==='formats' && Array.isArray(data.variants) && data.variants.length
       ? data.variants : null;
+    known=formats||[];
+    blocked=['sign_in','private','gone','protected','live','refused'].includes(data?.code);
+    button.setAttribute('aria-disabled',String(blocked));
+    saving.hidden=!formats;
+    [...saving.children].forEach((b,i)=>{
+      b.disabled=!known.some(v=>Number.isSafeInteger(v.size)&&v.size>0&&v.size<=caps[i]*2**20);
+      b.setAttribute('aria-pressed','false');
+    });
     query.textContent=formats?'Kiểm tra lại':data?'Thử kiểm tra lại':checkLabel;
     note.className=data&&!formats?'warn':'';
     note.textContent=formats?'MP4 có âm thanh · Dung lượng ước tính. Dấu gạch ngang chỉ mức không có sẵn.':
@@ -157,7 +200,10 @@
     // Keep focus inside the menu while the query button is disabled.
     grid.children[0].focus({preventScroll:true});
     query.disabled=true;
+    saving.hidden=true;
+    button.setAttribute('aria-disabled','true');
     query.textContent='Đang kiểm tra…';
+    place();
     note.className='';
     note.textContent='VietFetch đang kiểm tra các nguồn công khai có cả hình và tiếng.';
     function finish(data){
@@ -316,7 +362,7 @@
     if (!e.isTrusted || !active || current() !== active) return;
     if (e.currentTarget===retry) reset();
     if (button.disabled) return;
-    if(grid.children[heights.indexOf(height)].disabled){
+    if(query.disabled || blocked || grid.children[heights.indexOf(height)].disabled){
       menu.hidden=false;toggle.setAttribute('aria-expanded','true');
       grid.children[0].focus({preventScroll:true});
       place();

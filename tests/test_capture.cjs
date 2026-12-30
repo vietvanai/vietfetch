@@ -282,7 +282,7 @@ for (const family of ['chromium','firefox']) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','browser',family,'video.js'),'utf8'),ctx);
   assert.equal(document.body.children.length,1);
   const host=document.body.children[0], [,bar,menu]=host.shadow.children;
-  const [download,toggle]=bar.children, [,grid,note,query]=menu.children;
+  const [download,toggle]=bar.children, [,grid,saving,note,query]=menu.children;
   const go=url=>{location.href='https://www.youtube.com'+url;document.fire('yt-navigate-finish');};
   toggle.fire('click');
   assert.equal(focused,grid.children[4]);
@@ -290,6 +290,8 @@ for (const family of ['chromium','firefox']) {
   assert.equal(messages.length,0);
   query.fire('click');query.fire('click');
   assert.equal(messages.length,1);
+  download.fire('click');
+  assert.equal(messages.length,1,'do not send during a pending lookup');
   assert.equal(messages[0].action,'video_info');
   assert.equal(messages[0].id,'VfDemo12345');
   go('/shorts/VfDemo54321');
@@ -299,6 +301,9 @@ for (const family of ['chromium','firefox']) {
   toggle.fire('click');query.fire('click');
   callbacks.shift()({code:'sign_in'});
   assert.match(note.textContent,/xác minh/);
+  download.fire('click');
+  assert.equal(messages.length,2,'verification required');
+  assert.equal(saving.hidden,true);
   query.fire('click');
   callbacks.shift()({code:'formats',variants:[{height:1080,size:52428800},{height:360,size:null}]});
   assert.equal(grid.children[4].disabled,true);
@@ -307,8 +312,16 @@ for (const family of ['chromium','firefox']) {
   assert.equal(saved.length,0);
   download.fire('click');
   assert.equal(messages.length,3);
+  assert.equal(saving.hidden,false);
+  assert.equal(saving.children[0].disabled,true);
+  saving.children[0].fire('click');
+  saving.children[1].fire('click',{isTrusted:false});
+  assert.equal(saved.length,0);
+  saving.children[1].fire('click');
+  assert.match(note.textContent,/1080p/);
+  assert.equal(messages.length,3);
   grid.children[6].fire('click');
-  assert.deepEqual(saved,[360]);
+  assert.deepEqual(saved,[1080,360]);
   download.fire('click');
   assert.deepEqual({...messages[3]},{action:'video',height:360,id:'VfDemo54321'});
   go('/feed/subscriptions');

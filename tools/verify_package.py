@@ -76,7 +76,9 @@ def verify_wake(app,host,work):
 
 
 def smoke(app,host,report):
-    proc=subprocess.run([str(app),'--smoke-test',str(report)],env=dict(os.environ,VF_PACKAGE_NETWORK_TEST='1'),timeout=120)
+    live=report.stem in ('installed','copied')
+    env=dict(os.environ,VF_PACKAGE_NETWORK_TEST='1',VF_LIVE_PACKAGE='1' if live else '0')
+    proc=subprocess.run([str(app),'--smoke-test',str(report)],env=env,timeout=300 if live else 120)
     print(report.read_text(encoding='utf-8'),flush=True)
     proc.check_returncode()
     result=json.loads(report.read_text(encoding='utf-8'))
@@ -86,7 +88,15 @@ def smoke(app,host,report):
     if len(output)<4 or struct.unpack('=I',output[:4])[0]!=len(output)-4 or json.loads(output[4:])!={'ok':False,'code':'invalid_request'}:
         raise RuntimeError('Installed host smoke failed.')
     verify_registration_preview(host)
-    if report.stem in ('installed','copied'):
+    if live:
+        tested=result['youtube']
+        if tested.get('status')=='verified':
+            assert tested['bytes']>0 and tested['full_decode'] and len(tested['sha256'])==64
+            print('PACKAGED_YOUTUBE PASS',tested['bytes'],flush=True)
+        else:
+            print('::warning::PACKAGED_YOUTUBE NOT VERIFIED - '+tested['status'],flush=True)
+        if tested['status'] in ('missing_support','decode_failed','invalid_media','merge_failed'):
+            raise RuntimeError('Packaged video component failed validation')
         verify_wake(app,host,report.parent)
         result['checks'].append('cold_start_handoff')
     return result

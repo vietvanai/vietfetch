@@ -117,10 +117,43 @@ def main():
                 win=app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
                 take(win,'YouTubeReview'+suffix)
                 win.quality.choices.current(4)
+                release=threading.Event()
+                def hold(key):
+                    release.wait(10)
+                    raise DownloadError(video.NETWORK)
+                with patch.object(video,'inspect_video',side_effect=hold):
+                    try:
+                        win.quality.inspect.invoke()
+                        take(win,'VideoWait'+suffix)
+                        win.quality.inspect.invoke()
+                    finally:
+                        release.set()
                 win.quality.present(video.Inspection('Video minh họa · Khám phá vịnh Hạ Long',(
                     video.Variant(1080,103811722,True),video.Variant(720,55222221,True),
                     video.Variant(480,28202555,False),video.Variant(360,14071123,False))))
                 take(win,'Quality'+suffix)
+                from flowdown.video_compare import compare
+                chooser=compare(win.quality)
+                take(chooser,'VideoCompare'+suffix)
+                chooser.budget.current(2)
+                chooser.budget.event_generate('<<ComboboxSelected>>')
+                chooser.update()
+                assert chooser.formats.selection()==('480',)
+                take(chooser,'VideoBudget'+suffix)
+                chooser.confirm.invoke()
+                assert win.quality.height==480
+                take(win,'VideoSelected'+suffix)
+                win.quality.present(video.Inspection('Video minh họa · Khám phá vịnh Hạ Long',(
+                    video.Variant(1080,103811722,True),video.Variant(720,None,True))))
+                chooser=compare(win.quality)
+                chooser.update()
+                chooser.budget.current(2)
+                chooser.budget.event_generate('<<ComboboxSelected>>')
+                take(chooser,'VideoUnknown'+suffix)
+                assert chooser.confirm.instate(['disabled'])
+                chooser.close_compare()
+                win.quality.present(DownloadError(video.NETWORK))
+                take(win,'VideoNetwork'+suffix)
                 win.quality.present(DownloadError(video.SIGN_IN))
                 take(win,'SignIn'+suffix)
                 win.quality.present(DownloadError(video.GONE))

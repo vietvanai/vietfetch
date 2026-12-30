@@ -255,7 +255,7 @@ def diagnostics(app,owner):
     frame=ttk.Frame(win,padding=20)
     frame.pack(fill='both',expand=True)
     ttk.Label(frame,text=title,style='Heading.TLabel').pack(anchor='w')
-    ttk.Label(frame,text='VietFetch 0.9.0 RC7   ·   '+('Máy này' if vi else 'This device'),
+    ttk.Label(frame,text='VietFetch 0.9.0 RC8   ·   '+('Máy này' if vi else 'This device'),
               style='Muted.TLabel').pack(anchor='w',pady=(2,12))
     grid=ttk.Frame(frame,padding=12,style='Panel.TFrame')
     grid.pack(fill='x')

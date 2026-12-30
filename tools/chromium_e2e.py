@@ -91,9 +91,9 @@ def verify_video(page,app,engine):
     player.set_viewport_size({'width':960,'height':540})
     fixture = """<!doctype html><html lang="vi"><meta charset="utf-8">
         <body style="margin:0;background:#121b2c;color:white;font-family:system-ui">
-        <div id="movie_player" style="position:relative;width:960px;height:540px;background:linear-gradient(130deg,#0b172b,#085c62)">
+        <div id="movie_player" style="position:relative;width:100vw;height:100vh;overflow:hidden;background:linear-gradient(130deg,#0b172b,#085c62)">
         <video style="width:100%;height:100%"></video>
-        <div style="position:absolute;top:42%;width:100%;text-align:center">
+        <div style="position:absolute;top:42%;left:37%;width:62%;text-align:center">
         <div style="font-size:32px;font-weight:650">VietFetch</div>
         <p>Trình phát thử nghiệm · Không kết nối YouTube</p></div></div></body></html>"""
     player.route('**/*',lambda route:route.fulfill(content_type='text/html',body=fixture))
@@ -150,12 +150,26 @@ def verify_video(page,app,engine):
         check_now()
     assert overlay.bounding_box()['height']>300
     player.screenshot(path='screens/VietFetch-YouTubeFormats.png')
+    # Use actual pointer input at the middle budget shortcut. The page
+    # cannot read the extension's closed shadow DOM.
+    overlay.click(position={'x':157,'y':286})
+    page.wait_for_function("async ()=>(await chrome.storage.local.get('videoHeight')).videoHeight===480",timeout=5000)
+    assert not engine.list() and app.bridge.inbox.empty()
+    player.screenshot(path='screens/VietFetch-YouTubeBudget.png')
+    # Restore the centre grid item (720p) for the navigation test.
+    overlay.click(position={'x':157,'y':181})
+    page.wait_for_function("async ()=>(await chrome.storage.local.get('videoHeight')).videoHeight===720",timeout=5000)
+    overlay.click(position={'x':overlay.bounding_box()['width']-20,'y':18})
+    print('PASS: 50 MiB suggestion selects 480p without sending a download',flush=True)
     def restricted(key):
         opened.set()
         raise DownloadError(video.SIGN_IN)
     with patch.object(video,'inspect_video',side_effect=restricted):
         check_now()
     overlay.screenshot(path='screens/VietFetch-YouTubeSignIn.png')
+    overlay.click(position={'x':32,'y':18})
+    player.wait_for_timeout(250)
+    assert not engine.list() and app.bridge.inbox.empty() and overlay.bounding_box()['height']>200
     # A late result for the preceding video must not disable the saved
     # 720p choice on the next video. Also exercise a non-video page.
     release=Event()
@@ -293,7 +307,9 @@ def capture_live(context,app,engine,folder):
         overlay.wait_for(state='visible',timeout=25000)
         overlay.screenshot(path='screens/VietFetch-YouTubeLive.png',timeout=8000)
         overlay.click(position={'x':overlay.bounding_box()['width']-20,'y':18},timeout=8000)
-        overlay.screenshot(path='screens/VietFetch-YouTubeLiveQuality.png',timeout=8000)
+        page.wait_for_timeout(400)
+        if overlay.bounding_box()['height']>200:
+            overlay.screenshot(path='screens/VietFetch-YouTubeLiveQuality.png',timeout=8000)
         page.keyboard.press('Escape')
         overlay.click(position={'x':32,'y':18},timeout=8000)
         wait_gui(app.root,lambda:dialog(app.root,'Review browser link'),'live video')
@@ -318,10 +334,11 @@ def capture_live(context,app,engine,folder):
             row=next((r for r in engine.list() if r['target']==str(target)),None)
             if row and row['state'] in ('completed','error','needs_link'):
                 if row['state']=='completed':
-                    from imageio_ffmpeg import get_ffmpeg_exe
-                    subprocess.run([get_ffmpeg_exe(),'-v','error','-i',str(target),
-                                    '-map','0:v:0','-map','0:a:0','-f','null','-'],check=True,timeout=20)
-                    print('LIVE_MP4 PASS',target.stat().st_size,flush=True)
+                    assert target.stat().st_size>0 and sha256(target.read_bytes()).hexdigest()==row['actual_hash']
+                    subprocess.run([str(binary),'-nostdin','-v','error','-xerror','-abort_on','empty_output_stream',
+                                    '-protocol_whitelist','file','-format_whitelist','mov','-i',str(target),
+                                    '-map','0:V:0','-map','0:a:0','-f','null','-'],check=True,timeout=45)
+                    print('LIVE_MP4 PASS',target.stat().st_size,row['actual_hash'],flush=True)
                 else:
                     print('::warning::LIVE_MP4 NOT VERIFIED - '+str(row['error']),flush=True)
                 return

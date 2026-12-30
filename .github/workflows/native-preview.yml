@@ -13,17 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2022
-            architecture: x64
-          - os: macos-15
-            architecture: arm64
-          - os: macos-26
-            architecture: arm64
-          - os: macos-26-intel
-            architecture: x64
-          - os: macos-15-intel
-            architecture: x64
+        # Feature builds target Windows and Tahoe. Keep both Sequoia
+        # checks on main and manual runs, without starving the Tahoe queue.
+        include: >-
+          ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && '[{"os":"windows-2022","architecture":"x64"},{"os":"macos-26","architecture":"arm64"},{"os":"macos-26-intel","architecture":"x64"},{"os":"macos-15","architecture":"arm64"},{"os":"macos-15-intel","architecture":"x64"}]' || '[{"os":"windows-2022","architecture":"x64"},{"os":"macos-26","architecture":"arm64"},{"os":"macos-26-intel","architecture":"x64"}]') }}
     concurrency:
       group: native-preview-${{ github.ref }}-${{ matrix.os }}
       cancel-in-progress: true
@@ -76,7 +69,6 @@ jobs:
       - name: Desktop tests (required)
         run: python -m unittest discover -s tests -p test_ui.py -v
       - name: Capture desktop manager
-        continue-on-error: true
         run: python tools/ui_screens.py
       - uses: actions/upload-artifact@v4
         continue-on-error: true
@@ -110,7 +102,7 @@ jobs:
         run: bash tools/ffmpeg_mac.sh
       - name: Verify adaptive MP4 mux using generated local media
         run: python tools/media_check.py
-      - name: Build RC7 preview without Developer ID
+      - name: Build RC8 preview without Developer ID
         run: python tools/build_preview.py
       - name: Check macOS app and browser host slices
         if: runner.os == 'macOS'
@@ -162,11 +154,11 @@ jobs:
           "$env:RUNNER_TEMP/wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build EXE, MSI and portable ZIP or DMG
         run: python tools/package_native.py
-      - name: Verify distributed package on disposable runner (required)
+      - name: Verify distributed package and attempt live YouTube MP4 in installed app
         run: python tools/verify_package.py
       - uses: actions/upload-artifact@v4
         with:
-          name: VietFetch-${{ steps.desktop.outputs.version }}-RC7-preview-${{ matrix.os }}-${{ matrix.architecture }}
+          name: VietFetch-${{ steps.desktop.outputs.version }}-RC8-preview-${{ matrix.os }}-${{ matrix.architecture }}
           path: release-out/
           if-no-files-found: error
           retention-days: 14
