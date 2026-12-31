@@ -240,6 +240,45 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(quality.key,'VfDemo54321')
         dialog.destroy()
 
+    def test_recheck_video_is_explicit_and_reuses_task(self):
+        from unittest.mock import patch
+        from flowdown import video
+        from flowdown.engine import DownloadError
+        with patch.object(self.engine, '_dispatch'):
+            job = self.engine.add('https://youtu.be/VfDemo12345?si=hidden', self.folder/'sample.mp4',
+                                  start=False, video_height=720)
+            self.engine._set(job, state='error', mode='single', error=video.SIGN_IN)
+            self.app.refresh()
+            self.app.open_monitor(job)
+            self.root.update()
+            monitor = self.app.monitors[job]
+            self.assertEqual(monitor.action.cget('text'), 'Recheck video')
+            self.assertTrue(monitor.recovery.winfo_manager())
+            self.assertFalse(monitor.tabs.winfo_manager())
+            with patch('flowdown.video_recovery.webbrowser.open_new_tab') as opened:
+                monitor.recovery.open.invoke()
+                opened.assert_called_once_with('https://www.youtube.com/watch?v=VfDemo12345')
+            with patch.object(video, 'inspect_video', side_effect=DownloadError(video.SIGN_IN)):
+                window = self.app.resume(job, monitor)
+                quality = window.quality
+                self.wait(lambda: quality.lookup is None)
+            self.assertTrue(quality.start.instate(['disabled']))
+            self.assertEqual(self.engine._get(job)['state'], 'error')
+            sample = video.Inspection('New title', (video.Variant(480, 2048, False),))
+            with patch.object(video, 'inspect_video', return_value=sample):
+                quality.inspect.invoke()
+                self.wait(lambda: quality.lookup is None)
+            self.assertEqual(quality.height, 480)
+            self.assertEqual(self.engine._get(job)['state'], 'error')
+            self.assertFalse(quality.start.instate(['disabled']))
+            quality.start.invoke()
+            self.root.update()
+            record, = self.engine.list()
+            self.assertEqual((record['id'], record['name'], record['video_height']), (job, 'sample.mp4', 480))
+            self.assertFalse(monitor.recovery.winfo_manager())
+            self.assertTrue(monitor.tabs.winfo_manager())
+            self.assertFalse(self.server.requested)
+
     def test_video_quality_before_lookup(self):
         dialog=self.app.add_dialog(initial_url='https://www.youtube.com/watch?v=VfDemo12345')
         quality=dialog.quality

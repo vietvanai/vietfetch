@@ -86,6 +86,7 @@ VI = {'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL 
 
 VI.update({
     'Could not combine video and audio.': 'Không thể ghép hình và tiếng. Kiểm tra dung lượng trống và thành phần FFmpeg.',
+    'The download changed. Check the video again.': 'Lượt tải đã thay đổi. Hãy đóng cửa sổ và kiểm tra lại video.',
     'Invalid video height.': 'Độ phân giải không hợp lệ.',
     'This video was removed or is no longer available.': 'Video đã bị gỡ hoặc không còn khả dụng. Kiểm tra lại liên kết.',
     'This video is private or restricted.': 'Video riêng tư hoặc giới hạn người xem. Hãy mở trên YouTube để kiểm tra.',

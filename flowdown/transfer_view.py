@@ -4,6 +4,7 @@ from tkinter import ttk
 
 from .messages import diagnostic
 from .dashboard import Graph
+from .video_recovery import RecoveryCard, can_review
 
 
 def percent(done, total, complete=False):
@@ -60,6 +61,7 @@ class TransferWindow(tk.Toplevel):
                    command=lambda: app.queue_dialog(self.download_id)).pack(side='left', padx=6)
         self.hint = ttk.Label(body, style='Muted.TLabel', wraplength=485, justify='left')
         self.hint.pack(side='bottom', fill='x', pady=(8, 0))
+        self.recovery = RecoveryCard(body, app, download_id)
         self.graph = Graph(body, app, human)
         self.graph.pack(fill='x', pady=(0,10))
         self.tabs = ttk.Notebook(body, style='Transfer.TNotebook')
@@ -98,7 +100,7 @@ class TransferWindow(tk.Toplevel):
             self.worker_rates = workers
             self.draw_workers()
         signature = tuple(row.get(k) for k in ('state', 'name', 'mode', 'total', 'downloaded',
-                                                'speed', 'segments', 'error', 'speed_limit'))
+                                                'speed', 'segments', 'error', 'speed_limit', 'video_height'))
         if signature == self.last_render:
             return
         self.last_render = signature
@@ -121,6 +123,19 @@ class TransferWindow(tk.Toplevel):
         key = {'completed':'folder', 'error':'retry_action', 'needs_link':'refresh',
                'paused':'resume', 'scheduled':'resume', 'retry_wait':'resume'}.get(state, 'pause')
         self.action.configure(text=t(key), state='disabled' if state in ('pausing', 'verifying') else 'normal')
+        if can_review(self.app.engine, row):
+            self.graph.pack_forget()
+            self.tabs.pack_forget()
+            self.recovery.show(row)
+            self.recovery.pack(fill='both', expand=True, pady=(4, 0))
+            self.action.configure(text='Kiểm tra lại' if self.app.lang == 'vi' else 'Recheck video')
+            self.hint.configure(text='Kiểm tra lại chỉ đọc thông tin video. Bạn quyết định khi nào tải lại.'
+                                if self.app.lang == 'vi' else 'Rechecking only reads metadata. You decide when to retry.')
+            return
+        if self.recovery.winfo_manager():
+            self.recovery.pack_forget()
+            self.graph.pack(fill='x', pady=(0, 10))
+            self.tabs.pack(fill='both', expand=True)
         self.hint.configure(text=diagnostic(row['error'], self.app.lang) if row['error'] else t('monitor_hint'))
         self.parts = parts_for(row)
         self.tabs.tab(0, text=t('segments') + (f' ({len(self.parts)})' if self.parts else ''))

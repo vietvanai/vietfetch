@@ -64,7 +64,7 @@ shutil.copytree(ROOT/'flowdown',integration/'flowdown',ignore=shutil.ignore_patt
 (integration/'tools').mkdir(); shutil.copy2(ROOT/'tools/register_browser.py',integration/'tools/register_browser.py')
 shutil.copy2(ROOT/'launch_host.py',integration/'launch_host.py')
 shutil.copy2(ROOT/'docs/BROWSER_SETUP.md',integration/'BROWSER_SETUP.md')
-shutil.copy2(ROOT/'docs/RC8.md',integration/'HUONG-DAN-RC8.md')
+shutil.copy2(ROOT/'docs/RC9.md',integration/'HUONG-DAN-RC9.md')
 if sys.platform=='darwin':
     notice='FFmpeg n8.1.4, unmodified source https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6\n'
     shutil.copy2(ROOT/'tools/ffmpeg_mac.sh',integration/'ffmpeg_mac.sh')
@@ -80,6 +80,6 @@ shutil.copy2(ROOT/'docs/RELEASE_CHECKLIST.md',ROOT/'dist'/'RELEASE_CHECKLIST.md'
 # A fresh build ID links binary smoke and packaging.
 (ROOT/'dist'/'build-provenance.json').write_text(json.dumps({
     'build_id': uuid.uuid4().hex, 'platform': sys.platform,
-    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC8',
+    'architecture': platform.machine(), 'version': VERSION, 'channel':'RC9',
     'developer_id_signed': sys.platform=='darwin' and bool(signer),
 },indent=2)+'\n',encoding='utf-8')

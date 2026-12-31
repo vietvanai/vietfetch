@@ -70,7 +70,16 @@ def verify_wake(app,host,work):
                 if (proc.info['exe'] and Path(proc.info['exe']).resolve()==app.resolve()
                         and '--browser-wake' in (proc.info['cmdline'] or [])):
                     proc.terminate()
-                    proc.wait(timeout=15)
+                    try:
+                        proc.wait(timeout=15)
+                    except psutil.TimeoutExpired:
+                        # A child started by the short-lived native host may have
+                        # exited already. Only wait on our own staged runner app.
+                        if proc.is_running() and proc.status()!=psutil.STATUS_ZOMBIE:
+                            print('Waiting for the isolated test app to close',flush=True)
+                            proc.wait(timeout=30)
+                    if proc.is_running() and proc.status()!=psutil.STATUS_ZOMBIE:
+                        raise RuntimeError('Staged application still active after the wake test.')
             except psutil.NoSuchProcess:
                 pass
 
@@ -186,6 +195,14 @@ def main():
         elif sys.platform=='darwin':result=mac(Path(work))
         else:raise SystemExit('Unsupported platform')
     (OUT/'package-qa-report.json').write_text(json.dumps({'ok':True,'version':VERSION,'architecture':platform.machine(),'checks':result},indent=2)+'\n',encoding='utf-8')
+    # The packaging tools use generic preview names until installation is verified.
+    for artifact in OUT.glob(f'VietFetch-{VERSION}-preview-*'):
+        renamed = artifact.with_name(artifact.name.replace('-preview-', '-RC9-', 1))
+        if renamed.exists():
+            raise FileExistsError(renamed)
+        artifact.rename(renamed)
     write_checksums(OUT)
+    for artifact in sorted(OUT.glob(f'VietFetch-{VERSION}-RC9-*')):
+        print('RC9_VERIFIED', artifact.name, artifact.stat().st_size, flush=True)
 
 if __name__=='__main__':main()

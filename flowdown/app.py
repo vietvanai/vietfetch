@@ -20,6 +20,7 @@ from . import login, layout
 from .statistics_view import History, open_statistics
 from .toolbar import build_toolbar
 from .transfer_view import TransferWindow
+from . import video_recovery
 from .dashboard import Graph, RowBars, choose_columns, sample_active
 from .integration import browser_rows
 from .tray import Tray
@@ -429,7 +430,7 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC8", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC9", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
@@ -920,7 +921,8 @@ class App:
         r=self.current.get(self.selected); st=r['state'] if r else None
         enabled={'monitor':r is not None, 'pause':st in ('queued','scheduled','probing','downloading','retry_wait'), 'resume':st in ('paused','scheduled','error','needs_link','retry_wait'), 'refresh':st in ('paused','error','needs_link'), 'schedule':st in ('paused','queued','scheduled','error','needs_link','retry_wait'), 'folder':st=='completed','remove':st in ('paused','error','needs_link','completed','scheduled','retry_wait'), 'queue_edit':r is not None}
         label = {'error':'retry_action', 'needs_link':'resume'}.get(st, 'resume')
-        self.buttons['resume'].configure(text=self.t(label))
+        review = video_recovery.can_review(self.engine, r)
+        self.buttons['resume'].configure(text=('Kiểm tra lại' if self.lang=='vi' else 'Recheck video') if review else self.t(label))
         if st == 'needs_link': enabled['resume'] = False
         for k,b in self.buttons.items(): b.configure(state='normal' if enabled[k] else 'disabled')
         if not r: self.detail_name.config(text=self.t('none')); self.set_detail(''); self.bar['value']=0; return
@@ -1203,6 +1205,8 @@ class App:
         if download_id not in self.current:return
         r=self.current[download_id]
         if r['state']=='needs_link': self.refresh_link(download_id, parent); return
+        if video_recovery.can_review(self.engine, r):
+            return video_recovery.review(self, r, parent)
         if r['scheduled_at'] is not None and not messagebox.askyesno('VietFetch',self.t('schedule_manual'),parent=parent or self.root):return
         if r['mode']=='single' and r['downloaded'] and not messagebox.askyesno('VietFetch',self.t('single_note'),parent=parent or self.root):return
         self.action(lambda:self.engine.resume(download_id))

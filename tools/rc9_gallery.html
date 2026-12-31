@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VietFetch RC9 · Ảnh chụp giao diện</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#15333a;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1450px,95%);margin:22px auto}header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:24px;line-height:1.2;letter-spacing:-.5px;margin:0 auto 0 0}strong{color:#006b60}
+h2{font-size:19px;margin:0}p{margin:5px 0;color:#49616a}nav{margin:18px 0}
+button,input,select,a{font:inherit;background:white;color:inherit;padding:8px 12px;border:1px solid #cddcde;border-radius:8px;cursor:pointer}
+input{cursor:text}a{color:#00685e;text-decoration:none}button:hover,a:hover{background:#e6f2ef}
+section,aside{background:#fff;overflow:hidden;border:1px solid #d7e3e4;border-radius:16px;min-width:0}
+.layout{display:grid;grid-template-columns:292px minmax(0,1fr);gap:16px}aside{padding:9px;max-height:75vh;overflow:auto}
+aside button{text-align:left;width:100%;border:0;display:block;margin-bottom:4px}small{display:block;color:#4c676c}
+aside button.current{background:#dbf2ec;color:#006459;font-weight:650}
+section header,footer{justify-content:space-between;padding:15px 18px}
+#view{background:#e9f0f0;padding:15px;text-align:center;min-height:210px}
+img{display:block;max-width:100%;max-height:52vh;object-fit:contain;margin:auto;box-shadow:0 4px 16px #13333a16}
+[hidden]{display:none!important}#desc{max-width:75ch}footer div{display:flex;gap:6px}
+@media(max-width:840px){.layout{grid-template-columns:1fr}aside{max-height:165px}nav{gap:7px}input,select{max-width:100%}}
+</style>
+<main>
+<header><h1><strong>VietFetch</strong> · 0.9.0 RC9</h1><span id="count"></span></header>
+<nav><select id="group" aria-label="Nhóm ảnh"><option value="new">Điểm mới RC9</option><option value="live">Thử tải YouTube thật</option><option value="all">Tất cả ảnh</option></select>
+<select id="system" aria-label="Hệ điều hành"><option value="">Tất cả nền tảng</option></select>
+<select id="mode" aria-label="Giao diện"><option value="">Sáng và tối</option><option>Sáng</option><option>Tối</option></select>
+<input id="filter" type="search" placeholder="Tìm màn hình…" aria-label="Tìm màn hình"></nav>
+<div class="layout"><aside id="items" aria-label="Danh sách ảnh"></aside>
+<section><header><div><h2 id="title"></h2><p id="sub"></p></div><a target="_blank" rel="noopener" id="full">Xem ảnh gốc ↗</a></header>
+<div id="view"><img id="photo" alt=""></div>
+<footer><span id="desc"></span><div><button id="prev" aria-label="Trước">←</button><button id="next" aria-label="Sau">→</button></div></footer></section></div>
+<p>Dùng phím ← và → để chuyển ảnh. Ảnh nút tải xuất hiện trên YouTube chỉ xác nhận tiện ích đã hiển thị.</p>
+</main>
+<script>
+const images=/*IMAGE_LIST*/[];
+const el=id=>document.getElementById(id);
+const plain=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+let rows=[],index=0;
+for(const s of new Set(images.map(r=>r.os)))el('system').add(new Option(s,s));
+function show(i){
+  index=rows.length?(i+rows.length)%rows.length:0;
+  const r=rows[index];
+  for(const id of ['full','photo','prev','next'])el(id).hidden=!r;
+  el('title').textContent=r?r.name:'Không có ảnh phù hợp';
+  el('sub').textContent=r?[r.os,r.mode].filter(Boolean).join(' · '):'';
+  el('desc').textContent=!r?'Hãy đổi bộ lọc.':r.group==='live'?'Kết quả sau khi xác nhận tải thật. Xem trạng thái trong cửa sổ VietFetch.':r.real?'Tiện ích trên trang YouTube thật.':'Ảnh chụp trên máy thử với dữ liệu mẫu.';
+  if(!r)return;
+  el('photo').alt=r.name;
+  el('photo').src=el('full').href=r.path;
+  [...el('items').children].forEach((b,k)=>{b.className=k===index?'current':'';b.setAttribute('aria-current',String(k===index))});
+  el('items').children[index].scrollIntoView({block:'nearest'});
+}
+function update(){
+  const group=el('group').value;
+  rows=images.filter(r=>(group==='all'||group===r.group||(group==='new'&&r.group==='live'))&&
+    (!el('system').value||r.os===el('system').value)&&(!el('mode').value||r.mode===el('mode').value)&&
+    plain(r.name+' '+r.os).includes(plain(el('filter').value.trim())));
+  el('items').replaceChildren();
+  rows.forEach((r,i)=>{const b=document.createElement('button'),s=document.createElement('small');
+    b.textContent=r.name;s.textContent=[r.os,r.mode].filter(Boolean).join(' · ');b.append(s);
+    b.onclick=()=>show(i);el('items').append(b)});
+  el('count').textContent=rows.length+' / '+images.length+' ảnh';
+  show(0);
+}
+for(const k of ['group','mode','system','filter'])el(k).addEventListener('input',update);
+el('prev').onclick=()=>show(index-1);el('next').onclick=()=>show(index+1);
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('input,select'))return;
+  if(e.key==='ArrowLeft')show(index-1);
+  if(e.key==='ArrowRight')show(index+1);
+});
+update();
+</script></html>

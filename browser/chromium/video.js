@@ -34,6 +34,9 @@
       font-size:13px;padding:9px 4px;margin:10px 0 0}
     .query:hover{background:#d0eee6}
     .query:disabled{cursor:wait}
+    .query[hidden]{display:none}
+    .stop{color:#85361a;background:#fff1e9}
+    .stop:hover{background:#fbe3d3}
     .saving{display:flex;gap:5px;margin:10px 0;align-items:center}
     .saving[hidden]{display:none}
     .saving button{padding:5px 7px;flex:1;border:1px solid #bedbd5;border-radius:6px;background:#fff;color:#00665b;font-size:12px}
@@ -107,7 +110,10 @@
     });
     saving.appendChild(b);
   }
-  menu.append(title,grid,saving,note,query);
+  const stop=document.createElement('button');
+  stop.type='button'; stop.className='query stop';
+  stop.textContent='Dừng chờ'; stop.hidden=true;
+  menu.append(title,grid,saving,note,query,stop);
   shadow.append(style,bar,menu);
   const heights=[0,2160,1440,1080,720,480,360,240,144];
   let height=0, changed=false;
@@ -138,7 +144,7 @@
     grid.appendChild(option);
   }
   // No network access on page load. Results live only until the video changes.
-  let queryToken=0, deadline;
+  let queryToken=0, deadline, lastResult=null, restriction=null;
   const reasons={
     sign_in:'YouTube yêu cầu xác minh. Hãy dùng tùy chọn tải chính thức nếu có.',
     private:'Video riêng tư hoặc giới hạn người xem.',
@@ -150,7 +156,7 @@
     no_formats:'Chưa tìm thấy MP4 phù hợp có cả hình và tiếng.',
     missing:'Cần cài đầy đủ VietFetch để kiểm tra video.',
     busy:'VietFetch đang bận. Vui lòng thử lại sau.',
-    invalid_request:'Hãy cập nhật cả ứng dụng và tiện ích lên RC8.',
+    invalid_request:'Hãy cập nhật cả ứng dụng và tiện ích lên RC9.',
     unavailable:'Mở VietFetch và kiểm tra kết nối trình duyệt.'
   };
   function formatSize(bytes){
@@ -161,11 +167,19 @@
   }
   function results(data){
     clearTimeout(deadline);
+    const restoreFocus=!stop.hidden && shadow.activeElement===stop;
     query.disabled=false;
+    query.hidden=false;
+    stop.hidden=true;
+    lastResult=data;
     const formats=data?.code==='formats' && Array.isArray(data.variants) && data.variants.length
       ? data.variants : null;
     known=formats||[];
-    blocked=['sign_in','private','gone','protected','live','refused'].includes(data?.code);
+    // A timeout or disconnected host does not disprove a known restriction.
+    // Clear it only on navigation or a successful public catalogue check.
+    if(!data || formats)restriction=null;
+    else if(['sign_in','private','gone','protected','live','refused'].includes(data.code))restriction=data.code;
+    blocked=!!restriction;
     button.setAttribute('aria-disabled',String(blocked));
     saving.hidden=!formats;
     [...saving.children].forEach((b,i)=>{
@@ -176,6 +190,8 @@
     note.className=data&&!formats?'warn':'';
     note.textContent=formats?'MP4 có âm thanh · Dung lượng ước tính. Dấu gạch ngang chỉ mức không có sẵn.':
       data?(reasons[data.code]||reasons.unavailable):intro;
+    if(blocked && data.code!==restriction)
+      note.textContent+=' '+reasons[restriction];
     [...grid.children].forEach((option,i)=>{
       const limit=heights[i];
       option.disabled=false;
@@ -192,20 +208,28 @@
     if(formats && grid.children[heights.indexOf(height)].disabled){
       note.textContent='Mức đã lưu không có sẵn. Chọn mức khác hoặc Tự động trước khi tải.';
     }
+    if(restoreFocus && !menu.hidden)query.focus({preventScroll:true});
     place();
   }
+  stop.addEventListener('click',e=>{
+    if(!e.isTrusted || !query.disabled || !active || current()!==active)return;
+    queryToken++;
+    results(lastResult);
+    note.textContent='Đã dừng chờ. '+note.textContent;
+    place();
+  });
   query.addEventListener('click',e=>{
     if(!e.isTrusted || !active || active!==current() || query.disabled)return;
     const key=active, token=++queryToken;
-    // Keep focus inside the menu while the query button is disabled.
-    grid.children[0].focus({preventScroll:true});
     query.disabled=true;
+    query.hidden=true;
+    stop.hidden=false;
+    stop.focus({preventScroll:true});
     saving.hidden=true;
     button.setAttribute('aria-disabled','true');
-    query.textContent='Đang kiểm tra…';
-    place();
     note.className='';
-    note.textContent='VietFetch đang kiểm tra các nguồn công khai có cả hình và tiếng.';
+    note.textContent='Đang kiểm tra nguồn công khai có hình và tiếng…';
+    place();
     function finish(data){
       if(token!==queryToken || key!==active || key!==current())return;
       queryToken++;

@@ -674,6 +674,12 @@ class Engine:
             self._dispatch()
         return id
 
+    def video_key(self, id):
+        """Return only a public video ID from the current in-memory source."""
+        with self.lock:
+            url = self.urls.get(id)
+            return video.video_id(url) if url else None
+
     def has_source(self, id):
         with self.lock: return id in self.urls
 
@@ -844,11 +850,21 @@ class Engine:
                 self._set(id,state='pausing',scheduled_at=None,stop_at=None); self.stops[id].set()
             elif row['state'] == 'verifying': raise DownloadError('Final verification is in progress.')
 
-    def resume(self, id, new_url=None):
+    def resume(self, id, new_url=None, *, checked_video=None):
         with self.lock:
             if self.closed: raise DownloadError('VietFetch is closing.')
             row = self._get(id)
             if id in self.workers or row['state'] == 'completed': raise DownloadError('Task cannot be resumed now.')
+            height = row['video_height']
+            if checked_video is not None:
+                key, revision, height = checked_video
+                if (new_url is not None or not key or self.video_key(id) != key or
+                        row['updated'] != revision or row['state'] != 'error' or row['mode'] == 'ranged'):
+                    raise DownloadError('The download changed. Check the video again.')
+                if type(height) is not int or height not in (0, *video.HEIGHTS):
+                    raise DownloadError('Invalid video height.')
+                if os.path.lexists(row['target']):
+                    raise DownloadError('Destination exists; no overwrite performed.')
             if new_url is not None:
                 url = validate_url(new_url)
                 if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
@@ -857,7 +873,8 @@ class Engine:
             if id not in self.urls:
                 self._set(id,state='needs_link',error='Re-enter the source URL.'); return
             self.retry_deadlines.pop(id,None)
-            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),scheduled_at=None,stop_at=None,retry_at=None,retry_count=0)
+            self._set(id,state='queued',error=None,origin=public_url(self.urls[id]),source_digest=source_key(self.urls[id]),
+                      scheduled_at=None,stop_at=None,retry_at=None,retry_count=0,video_height=height)
             self._dispatch()
 
     def browser_option(self,name,value=None):

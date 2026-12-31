@@ -182,6 +182,14 @@ def verify_video(page,app,engine):
             box=overlay.bounding_box()
             overlay.click(position={'x':118,'y':box['height']-34})
             assert opened.wait(12)
+            overlay.screenshot(path='screens/VietFetch-YouTubeWaiting.png')
+            # The last control now stops waiting. The prior restriction must survive.
+            overlay.click(position={'x':118,'y':overlay.bounding_box()['height']-34})
+            player.wait_for_timeout(150)
+            overlay.screenshot(path='screens/VietFetch-YouTubeStopped.png')
+            overlay.click(position={'x':32,'y':18})
+            assert not engine.list() and app.bridge.inbox.empty() and overlay.bounding_box()['height']>200
+            print('PASS: stopped waiting without a new download',flush=True)
             player.evaluate("history.pushState({}, '', '/feed/subscriptions'); document.dispatchEvent(new Event('yt-navigate-finish'))")
             overlay.wait_for(state='detached',timeout=5000)
             player.evaluate("history.pushState({}, '', '/shorts/VfDemo12345'); document.dispatchEvent(new Event('yt-navigate-finish'))")

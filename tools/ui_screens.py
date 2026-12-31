@@ -161,6 +161,47 @@ def main():
                 win.quality.present(DownloadError(video.PRIVATE))
                 take(win,'VideoRestricted'+suffix)
                 win.destroy()
+                # Exercise recovery on one disposable task. Never touch a live video.
+                retry_id=library.add('https://youtu.be/VfDemo12345',Path(folder)/'Ha Long.mp4',
+                                     start=False,video_height=720)
+                def fail_video(reason):
+                    library._set(retry_id,state='error',mode='single',error=reason)
+                    app.refresh()
+                fail_video(video.SIGN_IN)
+                app.open_monitor(retry_id)
+                monitor=app.monitors[retry_id]
+                monitor.geometry('650x610+125+45')
+                take(monitor,'RecoverySignIn'+suffix)
+                assert monitor.recovery.winfo_ismapped()
+                fail_video(video.NETWORK)
+                take(monitor,'RecoveryNetwork'+suffix)
+                fail_video(video.LIMIT)
+                take(monitor,'RecoveryLimit'+suffix)
+                with patch.object(video,'inspect_video',side_effect=DownloadError(video.SIGN_IN)):
+                    dialog=app.resume(retry_id,monitor)
+                    quality=dialog.quality
+                    def settle():
+                        until=time.monotonic()+6
+                        while quality.lookup is not None and time.monotonic()<until:
+                            root.update()
+                            time.sleep(.02)
+                        assert quality.lookup is None
+                    settle()
+                assert quality.start.instate(['disabled'])
+                take(dialog,'RecheckBlocked'+suffix)
+                sample=video.Inspection('Video minh họa · Khám phá vịnh Hạ Long',(
+                    video.Variant(1080,103811722,True),video.Variant(480,28202555,False),
+                    video.Variant(360,14071123,False)))
+                with patch.object(video,'inspect_video',return_value=sample):
+                    quality.inspect.invoke()
+                    settle()
+                assert quality.height==480 and not quality.start.instate(['disabled'])
+                take(dialog,'RecheckReady'+suffix)
+                assert library._get(retry_id)['state']=='error'
+                dialog.destroy()
+                monitor.destroy()
+                library.remove(retry_id)
+                app.refresh()
                 win = open_statistics(app, human)
                 take(win,'Statistics'+suffix)
                 win.select_period(300)

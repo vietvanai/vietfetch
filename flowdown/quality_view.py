@@ -19,6 +19,7 @@ class Quality:
         self.app,self.source,self.options,self.balance=app,source,options,balance
         self.suggest=suggest
         self.start=None
+        self.require_check=False
         self.blocker=None
         self.info=None
         self.key=None
@@ -69,7 +70,8 @@ class Quality:
     def controls(self):
         busy=self.lookup is not None
         if self.start is not None:
-            self.start.configure(state='disabled' if self.key and (busy or self.blocker) else 'normal')
+            needs_result = self.require_check and not self.info
+            self.start.configure(state='disabled' if self.key and (busy or self.blocker or needs_result) else 'normal')
         self.choices.configure(state='disabled' if busy or (self.blocker and not self.info) else 'readonly')
         if self.info and not busy:
             self.compare.grid()
