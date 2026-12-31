@@ -201,6 +201,38 @@ def main():
                 dialog.destroy()
                 monitor.destroy()
                 library.remove(retry_id)
+                link='https://www.youtube.com/watch?v=VfDemo12345'
+                demo=[(link,'Vinh Ha Long.mp4',720,'Video',0),
+                      ('https://docs.example.org/atlas.pdf','Bản đồ Việt Nam.pdf',0,'Tài liệu',18),
+                      ('https://media.example.org/archive.zip','Tư liệu.zip',0,'Dự án',64),
+                      ('https://media.example.org/archive.zip','Tư liệu dự phòng.zip',0,'Sao lưu',0)]
+                missing=[]
+                for source,filename,quality_limit,group,received in demo:
+                    task=library.add(source,library.data_dir/filename,start=False,video_height=quality_limit)
+                    missing.append(task)
+                    with library.lock:
+                        library.urls.pop(task)
+                        library._set(task,state='needs_link',queue_name=group,downloaded=received*1024**2)
+                app.refresh()
+                take(root,'RelinkManager'+suffix)
+                add=app.add_dialog(initial_url='https://youtu.be/VfDemo12345')
+                take(add,'RelinkDuplicate'+suffix)
+                assert add.recover.winfo_ismapped()
+                add.destroy()
+                match=app.relink_dialog()
+                match.links.insert('1.0','\n'.join(['https://youtu.be/VfDemo12345',demo[1][0],demo[2][0],
+                    'https://example.org/other.zip',link,'tệp thiếu địa chỉ']))
+                take(match,'RelinkInput'+suffix)
+                match.primary.invoke()
+                assert len(match.rows)==7
+                take(match,'RelinkPreview'+suffix)
+                match.toggle(3)
+                match.primary.invoke()
+                assert len(match.restored)==3 and all(library._get(i)['state']=='paused' for i in match.restored)
+                take(match,'RelinkDone'+suffix)
+                match.destroy()
+                for task in missing:
+                    library.remove(task)
                 app.refresh()
                 win = open_statistics(app, human)
                 take(win,'Statistics'+suffix)

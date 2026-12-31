@@ -47,7 +47,7 @@ def summary(row):
     count = size if type(size) is int and size >= 0 else 0
     platform = {'darwin': 'macOS', 'win32': 'Windows', 'linux': 'Linux'}.get(sys.platform, 'other')
     code = entry[0] if entry else 'unknown'
-    return f'VietFetch {__version__} RC9 · {platform}\nYouTube · {code} · {limit} · {count} B'
+    return f'VietFetch {__version__} RC10 · {platform}\nYouTube · {code} · {limit} · {count} B'
 
 
 class RecoveryCard(ttk.Frame):

@@ -1,10 +1,17 @@
-"""Validate native RC9 screenshot sets and build a portable, offline viewer."""
+"""Validate native RC10 screenshot sets and build a portable, offline viewer."""
 import json
 import re
 import shutil
 from pathlib import Path
 
 NAMES = {
+    'RelinkManager': 'Các lượt cần khôi phục',
+    'RelinkDuplicate': 'Liên kết trùng · Khôi phục lượt cũ',
+    'RelinkInput': 'Bước 1 · Dán liên kết gốc',
+    'RelinkPreview': 'Bước 2 · Chọn tệp cần khôi phục',
+    'RelinkDone': 'Bước 3 · Kiểm tra các lượt đã khôi phục',
+}
+OTHER = {
     'RecoverySignIn': 'YouTube yêu cầu xác minh',
     'RecoveryNetwork': 'Kết nối bị gián đoạn',
     'RecoveryLimit': 'Không có mức chất lượng phù hợp',
@@ -13,8 +20,6 @@ NAMES = {
     'YouTubeWaiting': 'Tiện ích · Dừng chờ',
     'YouTubeStopped': 'Tiện ích · Đã dừng chờ',
     'YouTubeActual': 'Kết quả thử tải YouTube thật',
-}
-OTHER = {
     'Queue': 'Hàng đợi', 'Manager': 'Quản lý tải xuống', 'MediaSite': 'Tệp trên trang',
     'Add': 'Thêm lượt tải', 'Duplicate': 'Trùng liên kết', 'Welcome': 'Chào mừng',
     'Complete': 'Hoàn tất', 'History': 'Lịch sử', 'Mini': 'Cửa sổ nhỏ', 'List': 'Danh sách',
@@ -75,19 +80,20 @@ def main():
                 if name == 'YouTubeActual':
                     group = 'live'
                 records.append(dict(os=system, path=label+'/'+path.name, name=title, mode=mode,
+                                    order=list(NAMES).index(name) if name in NAMES else len(NAMES),
                                     group=group, real=group=='live' or name.startswith('YouTubeLive')))
-        required = {name+s for name in list(NAMES)[:5] for s in ('','-Dark')}
+        required = {name+s for name in NAMES for s in ('','-Dark')}
         required.update(['YouTubeWaiting','YouTubeStopped'])
         if not required <= found:
             raise RuntimeError(f'{label} missing {sorted(required-found)}')
-        print('RC9_SCREENS', label, len(found), 'live_monitor', 'YouTubeActual' in found)
-    records.sort(key=lambda r: (r['group']=='other', r['group']=='live', r['name'], r['os'], r['mode']))
+        print('RC10_SCREENS', label, len(found), 'live_monitor', 'YouTubeActual' in found)
+    records.sort(key=lambda r: (r['group']=='other', r['group']=='live', r['order'], r['name'], r['os'], r['mode']))
     template=(ROOT/'tools/rc9_gallery.html').read_text(encoding='utf-8')
     page=template.replace('/*IMAGE_LIST*/[]',json.dumps(records,ensure_ascii=False))
     assert all((output/r['path']).is_file() for r in records)
     (output/'Xem-anh.html').write_text(page,encoding='utf-8')
-    shutil.copyfile(ROOT/'docs/RC9.md',output/'Huong-dan-RC9.md')
-    print('RC9_GALLERY',len(records),'new',sum(r['group']!='other' for r in records),
+    shutil.copyfile(ROOT/'docs/RC10.md',output/'Huong-dan-RC10.md')
+    print('RC10_GALLERY',len(records),'new',sum(r['group']=='new' for r in records),
           'actual',sum(r['group']=='live' for r in records))
 
 if __name__=='__main__':

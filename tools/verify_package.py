@@ -91,7 +91,7 @@ def smoke(app,host,report):
     print(report.read_text(encoding='utf-8'),flush=True)
     proc.check_returncode()
     result=json.loads(report.read_text(encoding='utf-8'))
-    if 'https_ui_download' not in result.get('checks',[]) or not result.get('ok') or result.get('version') != VERSION or result.get('architecture') != platform.machine():
+    if not {'https_ui_download','offline_relink_ui'}.issubset(result.get('checks',[])) or not result.get('ok') or result.get('version') != VERSION or result.get('architecture') != platform.machine():
         raise RuntimeError('Installed application smoke failed.')
     output=subprocess.run([str(host)],input=struct.pack('=I',0),capture_output=True,timeout=30,check=True).stdout
     if len(output)<4 or struct.unpack('=I',output[:4])[0]!=len(output)-4 or json.loads(output[4:])!={'ok':False,'code':'invalid_request'}:
@@ -197,12 +197,12 @@ def main():
     (OUT/'package-qa-report.json').write_text(json.dumps({'ok':True,'version':VERSION,'architecture':platform.machine(),'checks':result},indent=2)+'\n',encoding='utf-8')
     # The packaging tools use generic preview names until installation is verified.
     for artifact in OUT.glob(f'VietFetch-{VERSION}-preview-*'):
-        renamed = artifact.with_name(artifact.name.replace('-preview-', '-RC9-', 1))
+        renamed = artifact.with_name(artifact.name.replace('-preview-', '-RC10-', 1))
         if renamed.exists():
             raise FileExistsError(renamed)
         artifact.rename(renamed)
     write_checksums(OUT)
-    for artifact in sorted(OUT.glob(f'VietFetch-{VERSION}-RC9-*')):
-        print('RC9_VERIFIED', artifact.name, artifact.stat().st_size, flush=True)
+    for artifact in sorted(OUT.glob(f'VietFetch-{VERSION}-RC10-*')):
+        print('RC10_VERIFIED', artifact.name, artifact.stat().st_size, flush=True)
 
 if __name__=='__main__':main()

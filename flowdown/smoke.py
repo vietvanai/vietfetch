@@ -76,6 +76,19 @@ def run(report):
                 if app.theme != 'dark' or app.lang != 'vi':
                     raise RuntimeError('Theme or language switch failed.')
                 checks = ['tk_window', 'sqlite_isolated', 'paused_record', 'brand_assets', 'theme', 'locale']
+                with engine.lock:
+                    source = engine.urls.pop(item)
+                    engine._set(item, state='needs_link')
+                app.refresh()
+                review = app.relink_dialog(initial=source)
+                root.update()
+                review.primary.invoke()
+                if (review.restored != (item,) or engine._get(item)['state'] != 'paused'
+                        or engine.urls.get(item) != source or item in engine.workers):
+                    raise RuntimeError('Link restore failed.')
+                review.primary.invoke()
+                root.update()
+                checks.append('offline_relink_ui')
                 if os.environ.get('VF_PACKAGE_NETWORK_TEST')=='1':
                     from .integration import components
                     from tkinter import ttk

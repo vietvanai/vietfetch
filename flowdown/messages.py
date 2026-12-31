@@ -1,7 +1,13 @@
 """Translate at display time so stored diagnostics remain language independent."""
 import re
 
-VI = {'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL khác nhau.',
+VI = {
+ 'The selection changed. Preview the links again.': 'Lượt tải hoặc tệp đích đã thay đổi. Hãy xem trước lại.',
+ 'Paste up to 100 links, one per line.': 'Dán tối đa 100 liên kết, mỗi dòng một liên kết.',
+ 'Paste at least one link.': 'Hãy dán ít nhất một liên kết.',
+ 'This link does not match the original video. Add a new task for a different file.': 'Liên kết không khớp video gốc. Hãy tạo lượt tải mới nếu muốn lưu tệp khác.',
+ 'The saved source is out of date. Save the current link again.': 'Liên kết đã lưu không còn khớp. Hãy lưu lại liên kết hiện tại.',
+ 'A batch is limited to 100 unique URLs.': 'Mỗi đợt tối đa 100 URL khác nhau.',
  'An explicit time-zone offset is required.': 'Cần ghi rõ độ lệch múi giờ.',
  'Another VietFetch/FlowDown instance is using this library.': 'Một phiên VietFetch khác đang dùng thư viện này.',
  'Choose a safe, cross-platform filename (maximum 160 characters).': 'Chọn tên tệp hợp lệ trên cả Windows và macOS, tối đa 160 ký tự.',

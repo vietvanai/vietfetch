@@ -389,6 +389,7 @@ class App:
         if sys.platform in ('win32', 'darwin', 'linux'):
             menu = tk.Menu(self.root, tearoff=False)
             app_menu = tk.Menu(menu, tearoff=False)
+            app_menu.add_command(label='Khôi phục liên kết…' if self.lang=='vi' else 'Restore links…', command=self.relink_dialog)
             app_menu.add_command(label=self.t('source_vault'), command=self.vault_dialog)
             if sys.platform != 'linux':
                 app_menu.add_command(label=self.t('tray_hide'), command=self.hide_to_tray)
@@ -430,10 +431,17 @@ class App:
         ttk.Button(side,text=self.t('theme'),style='Nav.TButton',command=self.toggle_theme).pack(fill='x',pady=2)
         self.language_button=ttk.Button(side,text=self.t('language'),style='Nav.TButton',command=self.toggle_language); self.language_button.pack(fill='x',pady=2)
         self.side_version = ttk.Label(
-            side, text=f"VietFetch {__version__} RC9", style='Side.TLabel',
+            side, text=f"VietFetch {__version__} RC10", style='Side.TLabel',
             font=('TkDefaultFont', 8), padding=(0, 2),
         )
         self.side_version.pack(anchor='w', pady=(8, 0))
+        def fit_sidebar(event):
+            # Reserve room for the language switch and version on short displays.
+            vertical = 1 if event.height < 695 else 3
+            for child in side.winfo_children():
+                if isinstance(child, ttk.Button):
+                    child.configure(padding=(7, vertical))
+        side.bind('<Configure>', fit_sidebar)
         main=ttk.Frame(base,padding=(22,20,20,14)); main.pack(side='left',fill='both',expand=True)
         top=ttk.Frame(main); top.pack(fill='x')
         ttk.Label(top,text=self.t('downloads'),style='Heading.TLabel').pack(side='left')
@@ -450,6 +458,7 @@ class App:
         ttk.Button(summary_row,text=self.t('rules'),command=lambda:open_rules(self),style='Nav.TButton').pack(side='right',padx=6)
         ttk.Button(summary_row, text='Cột…' if self.lang=='vi' else 'Columns…',
                    style='Nav.TButton', command=lambda: choose_columns(self)).pack(side='right')
+        self.restore_button=ttk.Button(summary_row,style='Nav.TButton',command=self.relink_dialog)
         self.summary=ttk.Label(summary_row,text='',style='Muted.TLabel'); self.summary.pack(side='left')
         build_toolbar(self, main)
         body=ttk.Frame(main); body.pack(fill='both',expand=True)
@@ -687,6 +696,10 @@ class App:
                 item = self.current[row]
                 menu.add_command(label='Mở tệp…' if self.lang=='vi' else 'Open file…',
                                  command=lambda:open_completed(self,item,self.root))
+        missing = tuple(k for k in self.tree.selection() if k in self.current and self.current[k]['state']=='needs_link')
+        if missing:
+            menu.add_command(label='Khôi phục liên kết…' if self.lang=='vi' else 'Restore links…',
+                             command=lambda:self.relink_dialog(scope=missing))
         for key in ('monitor', 'resume', 'pause', 'refresh', 'schedule', 'queue_edit', 'folder', 'remove'):
             if len(self.tree.selection()) > 1 and key not in ('pause','resume','queue_edit','schedule'):
                 continue
@@ -786,8 +799,17 @@ class App:
             button.configure(text=f'{self.t(key)}  {type_counts[key]}',
                              style='Nav.Primary.TButton' if self.category_filter==key else 'Nav.TButton')
         state_counts = Counter(row['state'] for row in rows)
+        missing = state_counts['needs_link']
+        if missing:
+            self.restore_button.configure(text=('Khôi phục' if self.lang=='vi' else 'Restore')+f' ({missing})')
+            if not self.restore_button.winfo_manager():
+                self.restore_button.pack(side='left',before=self.summary,padx=(0,8))
+        elif self.restore_button.winfo_manager():
+            self.restore_button.pack_forget()
         active = sum(count for state, count in state_counts.items() if self.state_matches('active', state))
         self.summary_text = f"{len(rows)} {self.t('files')}   ·   {self.t('active')} {active}   ·   {self.t('completed')} {state_counts['completed']}"
+        if missing and self.root.winfo_width() < 1170:
+            self.summary_text = f"{len(rows)} {self.t('files')}"
         for key, button in self.nav.items():
             count = sum(total for state, total in state_counts.items() if self.state_matches(key, state))
             button.configure(text=f'{self.t(key)}  {count}', style='Nav.Primary.TButton' if key == self.filter else 'Nav.TButton')
@@ -995,6 +1017,10 @@ class App:
             else:
                 messagebox.showerror('VietFetch', self.t('update_error'), parent=self.root)
 
+    def relink_dialog(self, *, scope=None, initial=''):
+        from .relink_view import open_relink
+        return open_relink(self, human, scope=scope, initial=initial)
+
     def vault_dialog(self):
         if self.closing:
             return
@@ -1018,7 +1044,7 @@ class App:
             status.configure(text=self.t('source_saved' if row['vault_digest'] else 'source_unsaved'))
             save.configure(state='normal' if self.engine.has_source(download_id) else 'disabled')
             forget.configure(state='normal' if saved else 'disabled')
-            resume.configure(state='normal' if saved and row['state'] in ('needs_link', 'paused', 'error') else 'disabled')
+            resume.configure(state='normal' if row['vault_digest'] and saved and row['state'] in ('needs_link', 'paused', 'error') else 'disabled')
 
         def act(operation):
             try:
@@ -1570,9 +1596,16 @@ class App:
             quality.choices.current(quality.values.index(video_height))
         allow = tk.BooleanVar(value=False)
         duplicate = ttk.Checkbutton(f,text=self.t('allow_copy'),variable=allow,style='Column.TCheckbutton')
+        def recover_existing():
+            url=vals['url'].get()
+            w.destroy()
+            self.relink_dialog(initial=url)
+        recover=w.recover=ttk.Button(f,text='Khôi phục lượt cũ' if self.lang=='vi' else 'Restore existing',
+                                    command=recover_existing)
         def warn(*args):
             allow.set(False)
             duplicate.grid_remove()
+            recover.grid_remove()
             error.configure(text=self.t('browser_confirm_hint') if initial_url and not capture else '')
             try:
                 found = self.engine.duplicate(vals['url'].get())
@@ -1581,6 +1614,8 @@ class App:
             if found:
                 error.configure(text=f"{self.t('duplicate')} · {found['name'][:44]} ({self.status(found['state'])})")
                 duplicate.grid(row=13,column=0,columnspan=2,sticky='w')
+                if not capture and found['state']=='needs_link':
+                    recover.grid(row=13,column=0,columnspan=2,sticky='e')
         vals['url'].trace_add('write',warn)
         warn()
         root = Path.home() / 'Downloads'

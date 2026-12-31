@@ -156,7 +156,7 @@
     no_formats:'Chưa tìm thấy MP4 phù hợp có cả hình và tiếng.',
     missing:'Cần cài đầy đủ VietFetch để kiểm tra video.',
     busy:'VietFetch đang bận. Vui lòng thử lại sau.',
-    invalid_request:'Hãy cập nhật cả ứng dụng và tiện ích lên RC9.',
+    invalid_request:'Hãy cập nhật cả ứng dụng và tiện ích lên RC10.',
     unavailable:'Mở VietFetch và kiểm tra kết nối trình duyệt.'
   };
   function formatSize(bytes){

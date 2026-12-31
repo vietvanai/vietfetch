@@ -42,6 +42,55 @@ class TestDesktop(unittest.TestCase):
             if predicate():return
             time.sleep(.02)
         self.fail('GUI condition timed out')
+    def test_relink_shared_source_explicit_pick_and_reveal(self):
+        url = self.base+'/file'
+        keys = [self.engine.add(url,self.folder/name,start=False) for name in ('first.bin','other.bin')]
+        for key in keys:
+            self.engine.urls.pop(key)
+            self.engine._set(key,state='needs_link')
+        self.app.refresh()
+        self.root.update()
+        self.assertTrue(self.app.restore_button.winfo_ismapped())
+        win = self.app.relink_dialog()
+        win.links.insert('1.0',url)
+        win.primary.invoke()
+        self.root.update()
+        self.assertEqual(len(win.rows),2)
+        self.assertTrue(win.primary.instate(['disabled']))
+        win.back.invoke()
+        self.assertEqual(win.links.get('1.0','end-1c'),url)
+        win.primary.invoke()
+        win.toggle(1)
+        chosen = win.rows[1].task
+        win.primary.invoke()
+        self.assertEqual(win.restored,(chosen,))
+        self.assertEqual(win.links.get('1.0','end-1c'),'')
+        self.assertEqual(self.engine.urls,{chosen:url})
+        self.assertEqual(self.engine._get(chosen)['state'],'paused')
+        win.primary.invoke()
+        self.root.update()
+        self.assertEqual(self.app.tree.selection(),(chosen,))
+        self.assertFalse(self.server.requested)
+
+    def test_relink_from_duplicate_does_not_create_a_copy(self):
+        url = self.base+'/file'
+        key = self.engine.add(url,self.folder/'file.bin',start=False)
+        self.engine.urls.pop(key)
+        self.engine._set(key,state='needs_link')
+        self.app.refresh()
+        add = self.app.add_dialog(initial_url=url)
+        self.root.update()
+        self.assertTrue(add.recover.winfo_ismapped())
+        add.recover.invoke()
+        self.root.update()
+        win = next(w for w in descendants(self.root) if isinstance(w,tk.Toplevel) and hasattr(w,'restored'))
+        self.assertEqual(win.rows[0].task,key)
+        win.primary.invoke()
+        self.assertEqual(win.restored,(key,))
+        self.assertEqual(len(self.engine.list()),1)
+        self.assertFalse(self.server.requested)
+        win.destroy()
+
     def test_add_dialog_download_and_filters(self):
         self.app.add_dialog(); self.root.update(); w=next(x for x in self.root.winfo_children() if isinstance(x,tk.Toplevel))
         entries=[x for x in descendants(w) if type(x) is ttk.Entry]

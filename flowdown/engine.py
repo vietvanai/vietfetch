@@ -644,7 +644,7 @@ class Engine:
             row = self.db.execute('''SELECT id,name,state FROM downloads
                 WHERE source_digest=? OR (source_digest IS NULL AND
                     (resource_key=? OR vault_digest=?))
-                ORDER BY state='completed', created DESC LIMIT 1''',
+                ORDER BY state='needs_link' DESC, state='completed', created DESC LIMIT 1''',
                 (key, resource_key(validate_url(url)), resource_key(validate_url(url)))).fetchone()
             return dict(row) if row else None
 
@@ -709,6 +709,9 @@ class Engine:
                 validate_window(when, end, now)
                 url = validate_url(new_url) if new_url is not None else self.urls.get(key)
                 if not url: raise DownloadError('Re-enter the source URL before scheduling.')
+                if new_url is not None:
+                    from .relink import check_replacement
+                    check_replacement(row, url)
                 updates.append((when, end, public_url(url), source_key(url), now, repeat_days,
                                 (row['repeat_name'] or row['name']) if repeat_days else None, key))
             with self.db:
@@ -866,7 +869,9 @@ class Engine:
                 if os.path.lexists(row['target']):
                     raise DownloadError('Destination exists; no overwrite performed.')
             if new_url is not None:
+                from .relink import check_replacement
                 url = validate_url(new_url)
+                check_replacement(row, url)
                 if row['vault_digest'] and row['vault_digest'] != hashlib.sha256(url.encode()).hexdigest():
                     self._set(id, vault_digest=None)
                 self.urls[id] = url
@@ -971,6 +976,8 @@ class Engine:
             if url is None:
                 self._set(id, saved_source=0, vault_digest=None)
                 raise DownloadError('The saved source is missing. Re-enter the download URL.')
+            if not row['vault_digest'] or resource_key(url) != row['vault_digest']:
+                raise DownloadError('The saved source is out of date. Save the current link again.')
             self.resume(id, url)
 
     def _workdir(self, row):
