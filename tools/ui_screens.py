@@ -162,7 +162,7 @@ def main():
                 take(win,'VideoRestricted'+suffix)
                 win.destroy()
                 # Exercise recovery on one disposable task. Never touch a live video.
-                retry_id=library.add('https://youtu.be/VfDemo12345',Path(folder)/'Ha Long.mp4',
+                retry_id=library.add('https://youtu.be/VfDemo12345',library.data_dir/'Ha Long.mp4',
                                      start=False,video_height=720)
                 def fail_video(reason):
                     library._set(retry_id,state='error',mode='single',error=reason)
