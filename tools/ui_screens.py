@@ -312,4 +312,11 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    # Tk variables must be finalized on the UI thread, never by the scheduler.
+    import gc
+    gc.disable()
+    try:
+        main()
+    finally:
+        gc.collect()
+        gc.enable()

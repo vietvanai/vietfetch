@@ -55,6 +55,12 @@ class RelinkTests(unittest.TestCase):
         self.assertFalse(e.workers)
         self.assertFalse(e.vault.mock_calls)
         self.assertEqual(self.reopen()._get(key)['state'], 'needs_link')
+        with self.engine.lock:
+            self.assertNotIn('private-token', '\n'.join(self.engine.db.iterdump()))
+        # Windows denies access to manager.lock while the engine owns it.
+        # Check persisted bytes only after closing SQLite and its lock file.
+        self.engine.close()
+        self.assertTrue((self.db/'library.sqlite3').is_file())
         for p in self.db.glob('*'):
             if p.is_file():
                 self.assertNotIn(b'private-token', p.read_bytes())
