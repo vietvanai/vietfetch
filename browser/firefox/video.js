@@ -38,8 +38,8 @@
     .saving[hidden]{display:none}
     .saving button{padding:5px 7px;flex:1;border:1px solid #bedbd5;border-radius:6px;background:#fff;color:#00665b;font-size:12px}
     .saving button:disabled{color:#748684;background:#f5f7f7;border-color:#e5ecea;cursor:default}
-    .saving button:hover:not(:disabled){background:#e2f4ee}
-    .saving button[aria-pressed=true]{background:#00665b;color:white}
+    .saving button:hover:not(:disabled):not([aria-pressed=true]){background:#e2f4ee}
+    .saving button[aria-pressed=true]{background:#00665b;border-color:#00665b;color:white}
     .bar button[aria-disabled=true]{background:#425b5a}
     .menu strong{font-size:15px}
     .menu small[role=status]{line-height:1.4}

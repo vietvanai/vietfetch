@@ -322,7 +322,7 @@ def capture_live(context,app,engine,folder):
         binary=ROOT/'build-tools'/('ffmpeg.exe' if os.name=='nt' else 'ffmpeg')
         if binary.exists():
             os.environ['PATH']=str(binary.parent)+os.pathsep+os.environ['PATH']
-        target=folder/'actual.mp4'
+        target=folder/('YouTube-'+key+'.mp4')
         fields[1].delete(0,'end')
         fields[1].insert(0,str(target))
         review.quality.choices.current(4)
@@ -341,6 +341,22 @@ def capture_live(context,app,engine,folder):
                     print('LIVE_MP4 PASS',target.stat().st_size,row['actual_hash'],flush=True)
                 else:
                     print('::warning::LIVE_MP4 NOT VERIFIED - '+str(row['error']),flush=True)
+                # Show the real transfer state, never a simulated restriction or
+                # a browser profile. Keep the native verdict independent of capture.
+                try:
+                    from tools.ui_screens import take
+                    if app.lang!='vi':
+                        app.toggle_language()
+                    app.refresh()
+                    app.open_monitor(row['id'])
+                    monitor=app.monitors[row['id']]
+                    monitor.attributes('-topmost',True)
+                    monitor.geometry('+28+48')
+                    monitor.update()
+                    take(monitor,'YouTubeActual')
+                    print('LIVE_TRANSFER_SCREEN',row['state'],flush=True)
+                except Exception as err:
+                    print('::warning::No live transfer screenshot',type(err).__name__,flush=True)
                 return
             sleep(.1)
         print('::warning::LIVE_MP4 timeout')
